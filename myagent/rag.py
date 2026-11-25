@@ -22,6 +22,31 @@ DB_DIR = config.chroma_dir
 COLLECTION_FILES = "knowledge_files"    # 文件解析入库
 COLLECTION_MEMORY = "chat_memory"       # 对话历史记忆
 
+
+def files_collection_name() -> str:
+    """知识库 / 记忆库 collection 跟着 embedding 模型走。
+
+    不同模型的向量维度不同（nomic-embed-text 768 维、bge-m3 1024 维），
+    混在同一个 collection 里 Chroma 会直接报维度不匹配。所以换模型就换库，
+    旧库原样保留，ENV 去掉 EMBED_MODEL 就能切回去，不存在不可逆操作。
+
+    两个库必须一起切：记忆库如果留在旧库、查询却用新模型算的向量，
+    维度对不上会直接抛异常（不是"检索不准"，是报错）。
+    """
+    return _scoped_name(COLLECTION_FILES)
+
+
+def memory_collection_name() -> str:
+    return _scoped_name(COLLECTION_MEMORY)
+
+
+def _scoped_name(base: str) -> str:
+    model = (os.getenv("EMBED_MODEL") or "nomic-embed-text").strip()
+    if model in ("", "nomic-embed-text"):
+        return base  # 默认路径保持原名，老数据零迁移
+    safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", model).strip("_")[:40]
+    return f"{base}__{safe}"
+
 # Markdown 标题行，用于给切片打"章节归属"
 HEAD_LINE = re.compile(r"^(#{1,6})\s+(.+)$")
 
@@ -43,10 +68,10 @@ class RAGStore:
 
         # 两个库分别拿，不重置、不清空，保证旧数据安全
         self.files = self.client.get_or_create_collection(
-            name=COLLECTION_FILES, metadata={"hnsw:space": "cosine"}
+            name=files_collection_name(), metadata={"hnsw:space": "cosine"}
         )
         self.memory = self.client.get_or_create_collection(
-            name=COLLECTION_MEMORY, metadata={"hnsw:space": "cosine"}
+            name=memory_collection_name(), metadata={"hnsw:space": "cosine"}
         )
 
     # ---------- 切分 ----------

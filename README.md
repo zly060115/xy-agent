@@ -4,6 +4,7 @@
 
 > 完整技术文档（架构、模块、配置、接口、排错）：**[docs/技术文档.md](docs/技术文档.md)**
 > 要让别的程序或 Agent 调用（HTTP / SSE / MCP）：**[docs/对接指南.md](docs/对接指南.md)**
+> 检索与回答质量的实测数据、评测方法：**[docs/评测报告.md](docs/评测报告.md)**
 
 ## 核心能力
 
@@ -73,7 +74,7 @@ ollama serve
 
 # 2. 拉模型（模型 + 嵌入）
 ollama pull qwen2.5:7b
-ollama pull nomic-embed-text
+ollama pull bge-m3
 
 # 3. 配置
 copy .env.example .env

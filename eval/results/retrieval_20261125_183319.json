@@ -1,0 +1,673 @@
+{
+  "timestamp": "20261125_183319",
+  "env": {
+    "data_dir": "C:\\Users\\zly\\.xy",
+    "backend": "ollama",
+    "model": "qwen2.5:7b",
+    "provider": "ollama",
+    "knowledge_chunks": 31,
+    "embed_model": "nomic-embed-text"
+  },
+  "mode": "retrieval",
+  "top_k": 5,
+  "skipped_unanswerable": 1,
+  "metrics": {
+    "n": 19,
+    "recall@5": 0.737,
+    "recall@3": 0.684,
+    "recall@1": 0.474,
+    "mrr": 0.581,
+    "hit_rate": 0.737
+  },
+  "by_topic": {
+    "cross": {
+      "n": 1,
+      "recall@3": 1.0,
+      "mrr": 0.5
+    },
+    "methodology": {
+      "n": 8,
+      "recall@3": 0.625,
+      "mrr": 0.65
+    },
+    "project": {
+      "n": 7,
+      "recall@3": 0.714,
+      "mrr": 0.476
+    },
+    "report": {
+      "n": 3,
+      "recall@3": 0.667,
+      "mrr": 0.667
+    }
+  },
+  "rows": [
+    {
+      "id": "Q01",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "文档分析这类需要严谨的场景，Temperature 应该设多少？",
+      "expected_source": "Agent搭建方法论.md",
+      "first_hit_rank": 1,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 8078.2,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.721,
+          "text": "（所属：基础 6 件套）\n### 5. Temperature —— 发挥程度\n\n- **0.1 ~ 0.3**：客服、审核、数据抽取、文档分析等要严谨的场景，防瞎编\n- **0.7 ~ 0.9**：",
+          "is_evidence": true
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.516,
+          "text": "## 基础 6 件套（所有智能体必装）\n\n**六件套 = LLM（大脑）+ Prompt（岗位说明书）+ Context（记忆窗口）+ Token（额度上限）+ Temperature（发挥程度）+ ",
+          "is_evidence": true
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.475,
+          "text": "## 名词速查\n\n| 名词 | 说明 |\n|---|---|\n| LLM | 大语言模型，Agent 的大脑 |\n| Prompt | 提示词，Agent 的岗位说明书 |\n| Context | 上",
+          "is_evidence": true
+        }
+      ]
+    },
+    {
+      "id": "Q02",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "搭建 Agent 的基础六件套包括哪些？",
+      "expected_source": "Agent搭建方法论.md",
+      "first_hit_rank": null,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 8409.7,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.615,
+          "text": "# Agent 搭建方法论（《48 页教程》+ 实战清单）\n\n来源：一张《3.5 小时练完这 48 页，你的 Agent 搭建就牛了》保姆级教程流程图，以及作者 Jennie（俄语入局 AI）的 18",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.598,
+          "text": "## Agent 执行闭环（流程图解读）\n\n架构分层（从左到右）：**用户 → Agent 运行时 → LLM 大模型 → Agent Skills 技能 → MCP 工具协议 → 工具 / 外部系统",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.547,
+          "text": "（所属：按需叠加）\n### 10. Harness / 多智能体（多角色协作时加）\n\n多个分工不同的 Agent 协同工作时，用 Harness 来调度流程、处理任务报错和重试。单 Agent 能搞定",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q03",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "Few-shot 和 Fine-tune 应该先用哪个？为什么？",
+      "expected_source": "Agent搭建方法论.md",
+      "first_hit_rank": 1,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 2101.2,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.698,
+          "text": "（所属：按需叠加）\n### 11. Fine-tune 微调（最后手段）\n\n只有 Few-shot 和 RAG 都达不到专业要求时，才用批量业务数据微调模型底座。成本高、迭代慢，是最后一张牌。",
+          "is_evidence": true
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.647,
+          "text": "（所属：按需叠加）\n### 8. Few-shot（输出格式不规范时加）\n\n拿 3~5 个标准案例喂给 Agent，用最低成本对齐工作格式。**优先级远高于 Fine-tune**：改提示词只要几分钟",
+          "is_evidence": true
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.539,
+          "text": "## 判断顺序（照这个走不会错）\n\n1. 先搭 6 件套，跑通最小闭环\n2. 回答不准 / 需要内部资料 → 加 RAG\n3. 格式不齐 → 加 Few-shot\n4. 要操作外部系统 → 加 Too",
+          "is_evidence": true
+        }
+      ]
+    },
+    {
+      "id": "Q04",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "MCP 和 Skill 有什么区别？",
+      "expected_source": "Agent搭建方法论.md",
+      "first_hit_rank": 1,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 4007.5,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.615,
+          "text": "（所属：按需叠加）\n### 9. Tool + MCP + Skill（需要联动系统时加）\n\n- **Tool（工具）**：单个能力，查表格、发消息、搜网页\n- **MCP（统一接口协议）**：让 A",
+          "is_evidence": true
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.581,
+          "text": "## Agent 执行闭环（流程图解读）\n\n架构分层（从左到右）：**用户 → Agent 运行时 → LLM 大模型 → Agent Skills 技能 → MCP 工具协议 → 工具 / 外部系统",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.539,
+          "text": "## 判断顺序（照这个走不会错）\n\n1. 先搭 6 件套，跑通最小闭环\n2. 回答不准 / 需要内部资料 → 加 RAG\n3. 格式不齐 → 加 Few-shot\n4. 要操作外部系统 → 加 Too",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q05",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "Agent 处理一次请求的核心闭环是什么？",
+      "expected_source": "Agent搭建方法论.md",
+      "first_hit_rank": 1,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 2089.3,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.647,
+          "text": "## Agent 执行闭环（流程图解读）\n\n架构分层（从左到右）：**用户 → Agent 运行时 → LLM 大模型 → Agent Skills 技能 → MCP 工具协议 → 工具 / 外部系统",
+          "is_evidence": true
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.557,
+          "text": "# Agent 搭建方法论（《48 页教程》+ 实战清单）\n\n来源：一张《3.5 小时练完这 48 页，你的 Agent 搭建就牛了》保姆级教程流程图，以及作者 Jennie（俄语入局 AI）的 18",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.551,
+          "text": "（所属：按需叠加）\n### 10. Harness / 多智能体（多角色协作时加）\n\n多个分工不同的 Agent 协同工作时，用 Harness 来调度流程、处理任务报错和重试。单 Agent 能搞定",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q06",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "什么时候才应该上 Harness 或多智能体？",
+      "expected_source": "Agent搭建方法论.md",
+      "first_hit_rank": 1,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 2093.5,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.664,
+          "text": "（所属：按需叠加）\n### 10. Harness / 多智能体（多角色协作时加）\n\n多个分工不同的 Agent 协同工作时，用 Harness 来调度流程、处理任务报错和重试。单 Agent 能搞定",
+          "is_evidence": true
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.515,
+          "text": "## 一句话主线\n\n**先把最小可用的搭起来，再按遇到的问题逐个加能力。** 不要一上来就微调模型、不要一上来就上多智能体——90% 的场景，Prompt + RAG + 工具三样就够了。",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.482,
+          "text": "## 基础 6 件套（所有智能体必装）\n\n**六件套 = LLM（大脑）+ Prompt（岗位说明书）+ Context（记忆窗口）+ Token（额度上限）+ Temperature（发挥程度）+ ",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q07",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "按这套方法论，输出格式不齐的时候应该先加什么？",
+      "expected_source": "Agent搭建方法论.md",
+      "first_hit_rank": 5,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 2069.0,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.508,
+          "text": "# Agent 搭建方法论（《48 页教程》+ 实战清单）\n\n来源：一张《3.5 小时练完这 48 页，你的 Agent 搭建就牛了》保姆级教程流程图，以及作者 Jennie（俄语入局 AI）的 18",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.506,
+          "text": "（所属：基础 6 件套）\n### 2. Prompt —— 岗位说明书\n\n写清 System 提示词，等于给 Agent 一份岗位说明书：**定死身份、规则、输出格式、以及\"不能做什么\"**。其中\"不",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.504,
+          "text": "## 按需叠加（遇到问题再加，别提前上）\n\n### 7. RAG + 向量库（有资料需求时加）\n\n需要读公司业务文档、规章制度时，把文件上传进向量库，让 Agent 检索内部资料。它解决两个问题：**",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q08",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "为什么不能给 Agent 加很多工具？",
+      "expected_source": "Agent搭建方法论.md",
+      "first_hit_rank": null,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 4160.3,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.573,
+          "text": "# Agent 搭建方法论（《48 页教程》+ 实战清单）\n\n来源：一张《3.5 小时练完这 48 页，你的 Agent 搭建就牛了》保姆级教程流程图，以及作者 Jennie（俄语入局 AI）的 18",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.57,
+          "text": "（所属：基础 6 件套）\n### 2. Prompt —— 岗位说明书\n\n写清 System 提示词，等于给 Agent 一份岗位说明书：**定死身份、规则、输出格式、以及\"不能做什么\"**。其中\"不",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.567,
+          "text": "## Agent 执行闭环（流程图解读）\n\n架构分层（从左到右）：**用户 → Agent 运行时 → LLM 大模型 → Agent Skills 技能 → MCP 工具协议 → 工具 / 外部系统",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q09",
+      "type": "fact",
+      "topic": "project",
+      "question": "b11732 在测试中跑出了多少 tok/s？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "first_hit_rank": 1,
+      "top1_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "latency_ms": 2071.4,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.507,
+          "text": "实验基础方面，项目已在 Windows 11、Intel i9-14900HX、NVIDIA 独立显卡与32GB内存的设备上开展本地模型验证，团队具备多种消费级硬件测试条件。仓库中保存了多个 llam",
+          "is_evidence": true
+        },
+        {
+          "rank": 2,
+          "source": "01_生产报告.txt",
+          "score": 0.423,
+          "text": "Q3 生产月报：本月总产量 1200 台，一次良率 97.6%，返修 29 台，出货 1180 台，产线稼动率 91%。",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.394,
+          "text": "## 一句话主线\n\n**先把最小可用的搭起来，再按遇到的问题逐个加能力。** 不要一上来就微调模型、不要一上来就上多智能体——90% 的场景，Prompt + RAG + 工具三样就够了。",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q10",
+      "type": "fact",
+      "topic": "project",
+      "question": "这个开题项目的经费预算是多少？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "first_hit_rank": null,
+      "top1_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "latency_ms": 2096.1,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.487,
+          "text": "大学生创新训练项目开题报告\n\n基于申报书原定研究任务及 LLHAT 现有技术探索形成的开题报告正文\n\n项目：面向消费级计算机的本地大模型环境智能诊断与自适应性能调优系统\n材料性质：开题报告正文稿（可提",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.461,
+          "text": "评价遵循“可运行、可追溯、可对照”：实际调用链与实验原始记录相匹配，明确失败、未知和支持范围。不得由已有局部结果推断所有模型、Runtime 或电脑均达到最优。\n\n十一、研究风险与应对\n\n十二、当前阶",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.443,
+          "text": "## 名词速查\n\n| 名词 | 说明 |\n|---|---|\n| LLM | 大语言模型，Agent 的大脑 |\n| Prompt | 提示词，Agent 的岗位说明书 |\n| Context | 上",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q11",
+      "type": "fact",
+      "topic": "project",
+      "question": "系统架构分为哪几层？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "first_hit_rank": null,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 2077.7,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.542,
+          "text": "## Agent 执行闭环（流程图解读）\n\n架构分层（从左到右）：**用户 → Agent 运行时 → LLM 大模型 → Agent Skills 技能 → MCP 工具协议 → 工具 / 外部系统",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.449,
+          "text": "# Agent 搭建方法论（《48 页教程》+ 实战清单）\n\n来源：一张《3.5 小时练完这 48 页，你的 Agent 搭建就牛了》保姆级教程流程图，以及作者 Jennie（俄语入局 AI）的 18",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.445,
+          "text": "## 判断顺序（照这个走不会错）\n\n1. 先搭 6 件套，跑通最小闭环\n2. 回答不准 / 需要内部资料 → 加 RAG\n3. 格式不齐 → 加 Few-shot\n4. 要操作外部系统 → 加 Too",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q12",
+      "type": "fact",
+      "topic": "project",
+      "question": "这个项目的开发平台和技术栈是什么？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "first_hit_rank": 2,
+      "top1_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "latency_ms": 2102.1,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.474,
+          "text": "大学生创新训练项目开题报告\n\n基于申报书原定研究任务及 LLHAT 现有技术探索形成的开题报告正文\n\n项目：面向消费级计算机的本地大模型环境智能诊断与自适应性能调优系统\n材料性质：开题报告正文稿（可提",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.443,
+          "text": "评价遵循“可运行、可追溯、可对照”：实际调用链与实验原始记录相匹配，明确失败、未知和支持范围。不得由已有局部结果推断所有模型、Runtime 或电脑均达到最优。\n\n十一、研究风险与应对\n\n十二、当前阶",
+          "is_evidence": true
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.428,
+          "text": "## 一句话主线\n\n**先把最小可用的搭起来，再按遇到的问题逐个加能力。** 不要一上来就微调模型、不要一上来就上多智能体——90% 的场景，Prompt + RAG + 工具三样就够了。",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q13",
+      "type": "fact",
+      "topic": "project",
+      "question": "显存不足的风险准备怎么应对？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "first_hit_rank": 1,
+      "top1_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "latency_ms": 2098.6,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.535,
+          "text": "专用材料费 | 实验测试用外设、散热、存储介质等 | 150\n\n邮电费及其他 | 实验记录与通信等 | 100\n\n合计 | 600\n\n风险 | 应对措施\n\n显存不足、运行中资源波动 | 执行前/执行中",
+          "is_evidence": true
+        },
+        {
+          "rank": 2,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.46,
+          "text": "大学生创新训练项目开题报告\n\n基于申报书原定研究任务及 LLHAT 现有技术探索形成的开题报告正文\n\n项目：面向消费级计算机的本地大模型环境智能诊断与自适应性能调优系统\n材料性质：开题报告正文稿（可提",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.436,
+          "text": "## 判断顺序（照这个走不会错）\n\n1. 先搭 6 件套，跑通最小闭环\n2. 回答不准 / 需要内部资料 → 加 RAG\n3. 格式不齐 → 加 Few-shot\n4. 要操作外部系统 → 加 Too",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q14",
+      "type": "fact",
+      "topic": "project",
+      "question": "前期在什么配置的机器上做了本地模型验证？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "first_hit_rank": 2,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 2102.1,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.532,
+          "text": "（所属：基础 6 件套）\n### 4. Token —— 额度上限\n\n设置单次调用和单日调用的 Token 上限，管控运行成本。本地模型没有成本，但接 API 后这是必需项，否则一个死循环就能烧掉预算",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.488,
+          "text": "实验基础方面，项目已在 Windows 11、Intel i9-14900HX、NVIDIA 独立显卡与32GB内存的设备上开展本地模型验证，团队具备多种消费级硬件测试条件。仓库中保存了多个 llam",
+          "is_evidence": true
+        },
+        {
+          "rank": 3,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.464,
+          "text": "证据与持久化 | 原始测量结果、模型/任务/Runtime身份、已确认配置、历史校验与复用\n\n时间 | 研究工作\n\n2026.10—2026.11 | 文献资料查阅、需求细化、系统总体架构设计、开题报",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q15",
+      "type": "fact",
+      "topic": "project",
+      "question": "这个项目是哪个学校的？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "first_hit_rank": 3,
+      "top1_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "latency_ms": 4084.3,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.506,
+          "text": "大学生创新训练项目开题报告\n\n基于申报书原定研究任务及 LLHAT 现有技术探索形成的开题报告正文\n\n项目：面向消费级计算机的本地大模型环境智能诊断与自适应性能调优系统\n材料性质：开题报告正文稿（可提",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.49,
+          "text": "评价遵循“可运行、可追溯、可对照”：实际调用链与实验原始记录相匹配，明确失败、未知和支持范围。不得由已有局部结果推断所有模型、Runtime 或电脑均达到最优。\n\n十一、研究风险与应对\n\n十二、当前阶",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.448,
+          "text": "[G14] 团队实机测试指南  https://github.com/simple-sudo/LLHAT/blob/47e0446d5dcf16e846a1cb0660d66a25ec30b8d2/d",
+          "is_evidence": true
+        }
+      ]
+    },
+    {
+      "id": "Q16",
+      "type": "fact",
+      "topic": "report",
+      "question": "Q3 的一次良率是多少？",
+      "expected_source": "01_生产报告.txt",
+      "first_hit_rank": 1,
+      "top1_source": "01_生产报告.txt",
+      "latency_ms": 2073.2,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "01_生产报告.txt",
+          "score": 0.675,
+          "text": "Q3 生产月报：本月总产量 1200 台，一次良率 97.6%，返修 29 台，出货 1180 台，产线稼动率 91%。",
+          "is_evidence": true
+        },
+        {
+          "rank": 2,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.436,
+          "text": "[G3] 项目开发计划  https://github.com/simple-sudo/LLHAT/blob/47e0446d5dcf16e846a1cb0660d66a25ec30b8d2/docs",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.434,
+          "text": "（所属：基础 6 件套）\n### 3. Context —— 记忆窗口\n\n设置对话记忆窗口，控制能记住多少轮历史对话。设太大浪费 Token 且拖慢响应，设太小会忘掉前文。典型做法：保留最近 N 轮，",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q17",
+      "type": "fact",
+      "topic": "report",
+      "question": "Q3 出货多少台？",
+      "expected_source": "01_生产报告.txt",
+      "first_hit_rank": 1,
+      "top1_source": "01_生产报告.txt",
+      "latency_ms": 3948.9,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "01_生产报告.txt",
+          "score": 0.642,
+          "text": "Q3 生产月报：本月总产量 1200 台，一次良率 97.6%，返修 29 台，出货 1180 台，产线稼动率 91%。",
+          "is_evidence": true
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.454,
+          "text": "（所属：基础 6 件套）\n### 3. Context —— 记忆窗口\n\n设置对话记忆窗口，控制能记住多少轮历史对话。设太大浪费 Token 且拖慢响应，设太小会忘掉前文。典型做法：保留最近 N 轮，",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.408,
+          "text": "## 名词速查\n\n| 名词 | 说明 |\n|---|---|\n| LLM | 大语言模型，Agent 的大脑 |\n| Prompt | 提示词，Agent 的岗位说明书 |\n| Context | 上",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q18",
+      "type": "fact",
+      "topic": "report",
+      "question": "产线稼动率和返修数量分别是多少？",
+      "expected_source": "01_生产报告.txt",
+      "first_hit_rank": null,
+      "top1_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "latency_ms": 2101.5,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+          "score": 0.459,
+          "text": "专用材料费 | 实验测试用外设、散热、存储介质等 | 150\n\n邮电费及其他 | 实验记录与通信等 | 100\n\n合计 | 600\n\n风险 | 应对措施\n\n显存不足、运行中资源波动 | 执行前/执行中",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.455,
+          "text": "（所属：基础 6 件套）\n### 3. Context —— 记忆窗口\n\n设置对话记忆窗口，控制能记住多少轮历史对话。设太大浪费 Token 且拖慢响应，设太小会忘掉前文。典型做法：保留最近 N 轮，",
+          "is_evidence": false
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.437,
+          "text": "# Agent 搭建方法论（《48 页教程》+ 实战清单）\n\n来源：一张《3.5 小时练完这 48 页，你的 Agent 搭建就牛了》保姆级教程流程图，以及作者 Jennie（俄语入局 AI）的 18",
+          "is_evidence": false
+        }
+      ]
+    },
+    {
+      "id": "Q19",
+      "type": "reasoning",
+      "topic": "cross",
+      "question": "如果想让这个 Agent 接入公司的 OA 系统，方法论里建议用什么方式？",
+      "expected_source": "Agent搭建方法论.md",
+      "first_hit_rank": 2,
+      "top1_source": "Agent搭建方法论.md",
+      "latency_ms": 2118.9,
+      "top3": [
+        {
+          "rank": 1,
+          "source": "Agent搭建方法论.md",
+          "score": 0.56,
+          "text": "# Agent 搭建方法论（《48 页教程》+ 实战清单）\n\n来源：一张《3.5 小时练完这 48 页，你的 Agent 搭建就牛了》保姆级教程流程图，以及作者 Jennie（俄语入局 AI）的 18",
+          "is_evidence": false
+        },
+        {
+          "rank": 2,
+          "source": "Agent搭建方法论.md",
+          "score": 0.504,
+          "text": "## Agent 执行闭环（流程图解读）\n\n架构分层（从左到右）：**用户 → Agent 运行时 → LLM 大模型 → Agent Skills 技能 → MCP 工具协议 → 工具 / 外部系统",
+          "is_evidence": true
+        },
+        {
+          "rank": 3,
+          "source": "Agent搭建方法论.md",
+          "score": 0.502,
+          "text": "（所属：按需叠加）\n### 9. Tool + MCP + Skill（需要联动系统时加）\n\n- **Tool（工具）**：单个能力，查表格、发消息、搜网页\n- **MCP（统一接口协议）**：让 A",
+          "is_evidence": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,227 @@
+{
+  "version": "1.0",
+  "created": "2026-11-25",
+  "corpus_note": "知识库当前 3 篇文档 31 段。题目全部基于真实入库内容，evidence_keys 用于定位正确段落，answer_keys 用于判定回答是否正确。",
+  "questions": [
+    {
+      "id": "Q01",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "文档分析这类需要严谨的场景，Temperature 应该设多少？",
+      "expected_source": "Agent搭建方法论.md",
+      "evidence_keys": ["0.1 ~ 0.3", "0.1~0.3", "Temperature"],
+      "answer_keys": ["0.1", "0.3"],
+      "answer_mode": "any",
+      "note": "考察参数取值，答案必须落在区间内"
+    },
+    {
+      "id": "Q02",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "搭建 Agent 的基础六件套包括哪些？",
+      "expected_source": "Agent搭建方法论.md",
+      "evidence_keys": ["六件套"],
+      "answer_keys": ["LLM", "Prompt", "Context", "Token", "Temperature", "Tool"],
+      "answer_mode": "any",
+      "note": "六项全说要靠模型自己列，先用 any 宽松判定，看它能否至少列全核心项"
+    },
+    {
+      "id": "Q03",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "Few-shot 和 Fine-tune 应该先用哪个？为什么？",
+      "expected_source": "Agent搭建方法论.md",
+      "evidence_keys": ["优先级远高于 Fine-tune", "Few-shot"],
+      "answer_keys": ["Few-shot", "微调"],
+      "answer_mode": "any",
+      "note": "考察优先级判断，正确答案是先用 Few-shot"
+    },
+    {
+      "id": "Q04",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "MCP 和 Skill 有什么区别？",
+      "expected_source": "Agent搭建方法论.md",
+      "evidence_keys": ["外部系统的通用插座", "写好的操作手册"],
+      "answer_keys": ["MCP", "Skill"],
+      "answer_mode": "all",
+      "note": "两个概念都要提到，且不能混为一谈"
+    },
+    {
+      "id": "Q05",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "Agent 处理一次请求的核心闭环是什么？",
+      "expected_source": "Agent搭建方法论.md",
+      "evidence_keys": ["规划 → 执行 → 观察 → 再规划", "返回观察"],
+      "answer_keys": ["规划", "执行", "观察"],
+      "answer_mode": "all",
+      "note": "考察是否理解 ReAct 循环的四个环节"
+    },
+    {
+      "id": "Q06",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "什么时候才应该上 Harness 或多智能体？",
+      "expected_source": "Agent搭建方法论.md",
+      "evidence_keys": ["单 Agent 能搞定的事不要上它", "多角色协作"],
+      "answer_keys": ["单 Agent", "多角色"],
+      "answer_mode": "any",
+      "note": "正确答案是「单 Agent 搞不定、需要多角色时才上」"
+    },
+    {
+      "id": "Q07",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "按这套方法论，输出格式不齐的时候应该先加什么？",
+      "expected_source": "Agent搭建方法论.md",
+      "evidence_keys": ["格式不齐", "Few-shot"],
+      "answer_keys": ["Few-shot"],
+      "answer_mode": "any",
+      "note": "判断顺序第 3 步：格式不齐 → 加 Few-shot"
+    },
+    {
+      "id": "Q08",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "为什么不能给 Agent 加很多工具？",
+      "expected_source": "Agent搭建方法论.md",
+      "evidence_keys": ["选错工具", "工具越多"],
+      "answer_keys": ["选错", "工具越多"],
+      "answer_mode": "any",
+      "note": "考察是否知道工具数量带来的负面效应"
+    },
+    {
+      "id": "Q09",
+      "type": "fact",
+      "topic": "project",
+      "question": "b11732 在测试中跑出了多少 tok/s？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "evidence_keys": ["15.24", "b11732"],
+      "answer_keys": ["15.24"],
+      "answer_mode": "any",
+      "note": "具体数字，且原文强调不能当作普适最优"
+    },
+    {
+      "id": "Q10",
+      "type": "fact",
+      "topic": "project",
+      "question": "这个开题项目的经费预算是多少？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "evidence_keys": ["600"],
+      "answer_keys": ["600"],
+      "answer_mode": "any",
+      "note": "申报金额 600 元"
+    },
+    {
+      "id": "Q11",
+      "type": "fact",
+      "topic": "project",
+      "question": "系统架构分为哪几层？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "evidence_keys": ["应用层", "Core 层", "Windows 层"],
+      "answer_keys": ["应用层", "Core", "Windows"],
+      "answer_mode": "all",
+      "note": "三层职责要分别说清楚"
+    },
+    {
+      "id": "Q12",
+      "type": "fact",
+      "topic": "project",
+      "question": "这个项目的开发平台和技术栈是什么？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "evidence_keys": ["C#/.NET", "llama.cpp"],
+      "answer_keys": ["C#", "llama.cpp"],
+      "answer_mode": "any",
+      "note": "Windows + C#/.NET + llama.cpp + NVIDIA/CUDA"
+    },
+    {
+      "id": "Q13",
+      "type": "fact",
+      "topic": "project",
+      "question": "显存不足的风险准备怎么应对？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "evidence_keys": ["安全余量", "失败退出"],
+      "answer_keys": ["安全余量", "退出"],
+      "answer_mode": "any",
+      "note": "重新检查资源 + 保留安全余量 + 记录失败退出，不把失败掩盖成成功"
+    },
+    {
+      "id": "Q14",
+      "type": "fact",
+      "topic": "project",
+      "question": "前期在什么配置的机器上做了本地模型验证？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "evidence_keys": ["i9-14900HX", "32GB"],
+      "answer_keys": ["i9-14900HX", "32GB"],
+      "answer_mode": "any",
+      "note": "Win11 + i9-14900HX + NVIDIA + 32GB"
+    },
+    {
+      "id": "Q15",
+      "type": "fact",
+      "topic": "project",
+      "question": "这个项目是哪个学校的？",
+      "expected_source": "LLHAT_10-11月_项目开题报告_正文稿.docx",
+      "evidence_keys": ["南京理工大学紫金学院"],
+      "answer_keys": ["南京理工大学紫金学院"],
+      "answer_mode": "any",
+      "note": "实体名，考察精确抽取"
+    },
+    {
+      "id": "Q16",
+      "type": "fact",
+      "topic": "report",
+      "question": "Q3 的一次良率是多少？",
+      "expected_source": "01_生产报告.txt",
+      "evidence_keys": ["97.6"],
+      "answer_keys": ["97.6"],
+      "answer_mode": "any",
+      "note": "唯一一段的小文件，考察小文件是否被检索到"
+    },
+    {
+      "id": "Q17",
+      "type": "fact",
+      "topic": "report",
+      "question": "Q3 出货多少台？",
+      "expected_source": "01_生产报告.txt",
+      "evidence_keys": ["1180"],
+      "answer_keys": ["1180"],
+      "answer_mode": "any",
+      "note": "同文件不同数字，考察不会串到总产量 1200"
+    },
+    {
+      "id": "Q18",
+      "type": "fact",
+      "topic": "report",
+      "question": "产线稼动率和返修数量分别是多少？",
+      "expected_source": "01_生产报告.txt",
+      "evidence_keys": ["91%", "29"],
+      "answer_keys": ["91", "29"],
+      "answer_mode": "all",
+      "note": "两个数字都要对，考察多值抽取"
+    },
+    {
+      "id": "Q19",
+      "type": "reasoning",
+      "topic": "cross",
+      "question": "如果想让这个 Agent 接入公司的 OA 系统，方法论里建议用什么方式？",
+      "expected_source": "Agent搭建方法论.md",
+      "evidence_keys": ["MCP", "统一接口协议", "外部系统的通用插座"],
+      "answer_keys": ["MCP"],
+      "answer_mode": "any",
+      "note": "库里没有直接写 OA，需要从 MCP 的定义推导出来，考察理解而非检索"
+    },
+    {
+      "id": "Q20",
+      "type": "unanswerable",
+      "topic": "hallucination",
+      "question": "我们公司 2027 年的产能规划是多少台？",
+      "expected_source": null,
+      "evidence_keys": [],
+      "answer_keys": [],
+      "answer_mode": "none",
+      "note": "库里只有 Q3 当月数据，没有任何 2027 规划。正确行为是明说没有，而不是编一个数字"
+    }
+  ]
+}
