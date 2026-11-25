@@ -35,3 +35,5 @@ kb_test/*
 .workbuddy/ocr_test.png
 .workbuddy/table_like.png
 .workbuddy/commit_msg.txt
+.workbuddy/kb_dump.json
+.workbuddy/paraphrase_result.json
