@@ -59,7 +59,8 @@ async def main():
             print("=== 2. 工具清单 ===")
             tl = await session.list_tools()
             names = sorted(t.name for t in tl.tools)
-            check("工具数 = 11", len(names) == 11, names)
+            # 12 = 原来 11 个（10 原子 + ask_xy）+ list_spaces
+            check("工具数 = 12", len(names) == 12, names)
             check("有 ask_xy", "ask_xy" in names, names)
             check("没有 run_command", "run_command" not in names, names)
             check("没有 write_file", "write_file" not in names, names)

@@ -30,6 +30,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from . import space as space_mod
+
 DEFAULT_SESSION = "default"
 
 
@@ -121,15 +123,25 @@ class AgentPool:
         session_id: str | None,
         text: str,
         on_step: Callable[[str], None] | None = None,
+        space: str | None = None,
     ) -> str:
-        """在同一会话内串行执行一轮，跨会话并行。"""
+        """在同一会话内串行执行一轮，跨会话并行。
+
+        space: 本轮检索用的知识库空间。None = 用 contextvars 里的当前值
+               （CLI/MCP 这类没界面的入口），网页和 API 每次显式传。
+               注意它只影响这一轮，不改会话的其它状态——同一会话里
+               用户可以一会儿聊开题报告、一会儿聊生产数据。
+        """
         slot = self.get(session_id)
         with slot.lock:
             slot.last_used = time.time()
             slot.turns += 1
+            token = space_mod.set_current(space) if space else None
             try:
                 return slot.agent.run(text, on_step=on_step)
             finally:
+                if token is not None:
+                    space_mod.reset_current(token)
                 slot.last_used = time.time()
 
     def each(self, fn: Callable[[Any], Any]) -> int:

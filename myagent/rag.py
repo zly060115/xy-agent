@@ -5,6 +5,7 @@ RAG 检索模块 - 基于本地 ChromaDB
 1. 数据全部持久化在本地 chroma_db 目录，不外传
 2. 双向量库结构：files（文件知识库） / memory（对话记忆库）互不干扰
 3. 所有入库操作都是幂等的：同一文件重复入库不会产生重复片段
+4. 知识库按空间（space）分区，检索默认只查当前空间——见 myagent/space.py
 """
 
 import os
@@ -14,6 +15,7 @@ from pathlib import Path
 import chromadb
 from chromadb.config import Settings
 
+from . import space as space_mod
 from .config import config
 
 DB_DIR = config.chroma_dir
@@ -73,6 +75,10 @@ class RAGStore:
         self.memory = self.client.get_or_create_collection(
             name=memory_collection_name(), metadata={"hnsw:space": "cosine"}
         )
+
+        # 加空间功能之前入库的片段没有 space 字段，按空间过滤会整批查不到。
+        # 这里启动时补一次（幂等，没有旧数据就什么都不做）。
+        self.migrate_spaces()
 
     # ---------- 切分 ----------
 
@@ -195,18 +201,32 @@ class RAGStore:
         file_path: str,
         chunks: list[str],
         source_name: str | None = None,
+        space: str | None = None,
     ) -> int:
-        """把一个文件的切片写入知识库。返回实际写入条数"""
+        """把一个文件的切片写入知识库。返回实际写入条数
+
+        space 为空时归入当前空间（界面上选中的那个），不是"默认空间"——
+        用户正在「开题报告」空间里上传文档，这份文档就该落在那个空间，
+        否则他传完立刻提问还是查不到，会以为入库失败了。
+        """
         if not chunks:
             return 0
 
         source = source_name or Path(file_path).name
-        # 先删掉这个来源的旧数据，避免重复入库
-        self.delete_by_source(source)
+        sp = space_mod.normalize(space or space_mod.current())
+        # 只删同一空间内的同名来源：两个项目都有「报告.docx」是常见情况，
+        # 按全库删会把另一个项目的数据一起清掉
+        self.delete_by_source(source, space=sp)
 
-        ids = [f"{source}::{i}" for i in range(len(chunks))]
+        # id 里带空间：同名文件存到不同空间不会互相覆盖
+        ids = [f"{sp}/{source}::{i}" for i in range(len(chunks))]
         metadatas = [
-            {"source": source, "path": str(file_path), "chunk_index": i}
+            {
+                "source": source,
+                "path": str(file_path),
+                "chunk_index": i,
+                "space": sp,
+            }
             for i in range(len(chunks))
         ]
 
@@ -217,36 +237,233 @@ class RAGStore:
         self.files.add(**kwargs)
         return len(chunks)
 
-    def delete_by_source(self, source: str) -> int:
-        """删除某个来源的所有切片"""
-        existing = self.files.get(where={"source": source})
+    def delete_by_source(self, source: str, space: str | None = None) -> int:
+        """删除某个来源的所有切片。
+
+        space 为空 = 删掉所有空间里的同名来源（历史行为，保留给清理用）；
+        传了 space 就只动那个空间。
+        """
+        where: dict = {"source": source}
+        if space:
+            where = {"$and": [{"source": source}, {"space": space}]}
+        existing = self.files.get(where=where)
         if existing and existing.get("ids"):
             self.files.delete(ids=existing["ids"])
             return len(existing["ids"])
         return 0
 
+    # ---------- 空间管理 ----------
+
+    def migrate_spaces(self) -> int:
+        """给没有 space 字段的老片段补上默认空间。返回补了几条。
+
+        为什么必须补：Chroma 的 where 过滤对"字段不存在"的记录一律不命中，
+        不补的话升级后老文档全部查不到，看起来像"知识库被清空了"。
+        """
+        try:
+            got = self.files.get(include=["metadatas"])
+        except Exception:
+            return 0
+
+        ids = got.get("ids") or []
+        metas = got.get("metadatas") or []
+        fix_ids: list[str] = []
+        fix_metas: list[dict] = []
+        for i, cid in enumerate(ids):
+            meta = dict(metas[i] or {}) if i < len(metas) else {}
+            if meta.get("space"):
+                continue
+            meta["space"] = space_mod.DEFAULT_SPACE
+            fix_ids.append(cid)
+            fix_metas.append(meta)
+
+        if not fix_ids:
+            return 0
+        self.files.update(ids=fix_ids, metadatas=fix_metas)
+        return len(fix_ids)
+
+    def spaces(self) -> list[dict]:
+        """列出所有空间及各自的片段数、来源文件数。
+
+        按片段数倒序：界面上最常用的空间应该排在最前面。
+        """
+        try:
+            got = self.files.get(include=["metadatas"])
+        except Exception:
+            return []
+
+        bucket: dict[str, set[str]] = {}
+        counts: dict[str, int] = {}
+        for meta in got.get("metadatas") or []:
+            meta = meta or {}
+            sp = space_mod.normalize(meta.get("space"))
+            counts[sp] = counts.get(sp, 0) + 1
+            bucket.setdefault(sp, set()).add(meta.get("source", "?"))
+
+        out = [
+            {
+                "name": sp,
+                "label": space_mod.label(sp),
+                "chunks": n,
+                "sources": len(bucket.get(sp) or ()),
+                "files": sorted(s for s in (bucket.get(sp) or ()) if s),
+            }
+            for sp, n in counts.items()
+        ]
+        out.sort(key=lambda d: (-d["chunks"], d["name"]))
+        return out
+
+    def space_sources(self, space: str) -> list[str]:
+        """某个空间里有哪些文件（用于界面展示与删除前确认）。"""
+        sp = space_mod.normalize(space)
+        got = self.files.get(where={"space": sp}, include=["metadatas"])
+        seen = {(m or {}).get("source", "?") for m in (got.get("metadatas") or [])}
+        return sorted(s for s in seen if s)
+
+    def rename_space(self, old: str, new: str) -> int:
+        """重命名空间，返回改动的片段数。
+
+        重命名要连 id 一起改：id 里带空间名，只改 metadata 的话，
+        下次同名文件入库会按新 id 写、而旧 id 还留着，出现两份。
+        """
+        old_n = space_mod.normalize(old)
+        new_n = space_mod.normalize(new)
+        if old_n == new_n:
+            return 0
+        if old_n == space_mod.DEFAULT_SPACE:
+            raise ValueError("默认空间不能重命名，它是历史数据的归属地")
+
+        got = self.files.get(where={"space": old_n}, include=["metadatas", "documents"])
+        ids = got.get("ids") or []
+        if not ids:
+            return 0
+
+        metas = got.get("metadatas") or []
+        docs = got.get("documents") or []
+        new_metas, new_ids, new_docs, old_ids = [], [], [], []
+        for i, cid in enumerate(ids):
+            meta = dict(metas[i] or {}) if i < len(metas) else {}
+            doc = docs[i] if i < len(docs) else None
+            # 空文本的脏记录直接跳过：迁移它没有意义，
+            # 而且 embed_fn 遇到 None 会抛异常，让整个重命名失败
+            if not isinstance(doc, str) or not doc.strip():
+                continue
+            source = meta.get("source", "?")
+            idx = meta.get("chunk_index", i)
+            meta["space"] = new_n
+            new_metas.append(meta)
+            new_ids.append(f"{new_n}/{source}::{idx}")
+            new_docs.append(doc)
+            old_ids.append(cid)
+
+        if not new_ids:
+            return 0
+
+        # 先写新记录再删旧的：中途失败最多留一份重复，不会丢数据
+        add_kwargs = {"ids": new_ids, "documents": new_docs, "metadatas": new_metas}
+        if self.embed_fn:
+            add_kwargs["embeddings"] = self.embed_fn(new_docs)
+        self.files.add(**add_kwargs)
+        self.files.delete(ids=old_ids)
+        return len(new_ids)
+
+    def move_source(self, source: str, target_space: str) -> int:
+        """把某个来源（文件）的切片整体挪到另一个空间。返回移动条数。
+
+        升级到空间模型后需要它：老数据全落在默认空间里，
+        得按来源重新分派，否则按空间过滤时仍然只能查到"通用"。
+        """
+        sp = space_mod.normalize(target_space)
+        got = self.files.get(where={"source": source}, include=["metadatas", "documents"])
+        ids = got.get("ids") or []
+        if not ids:
+            return 0
+
+        metas = got.get("metadatas") or []
+        docs = got.get("documents") or []
+        new_ids, new_metas, new_docs, old_ids = [], [], [], []
+        for i, cid in enumerate(ids):
+            meta = dict(metas[i] or {}) if i < len(metas) else {}
+            doc = docs[i] if i < len(docs) else None
+            if not isinstance(doc, str) or not doc.strip():
+                continue
+            if meta.get("space") == sp:
+                continue  # 已经在目标空间，不用动
+            idx = meta.get("chunk_index", i)
+            meta["space"] = sp
+            new_ids.append(f"{sp}/{source}::{idx}")
+            new_metas.append(meta)
+            new_docs.append(doc)
+            old_ids.append(cid)
+
+        if not new_ids:
+            return 0
+        add_kwargs = {"ids": new_ids, "documents": new_docs, "metadatas": new_metas}
+        if self.embed_fn:
+            add_kwargs["embeddings"] = self.embed_fn(new_docs)
+        self.files.add(**add_kwargs)
+        self.files.delete(ids=old_ids)
+        return len(new_ids)
+
+    def delete_space(self, space: str) -> int:
+        """删除一个空间下的全部片段，返回删除条数。"""
+        sp = space_mod.normalize(space)
+        got = self.files.get(where={"space": sp})
+        ids = got.get("ids") or []
+        if ids:
+            self.files.delete(ids=ids)
+        return len(ids)
+
     # ---------- 检索 ----------
+
+    _UNSET = object()
 
     def search(
         self,
         query: str,
         top_k: int = 4,
         collection: str = "files",
+        space: str | None | object = _UNSET,
     ) -> list[dict]:
         """检索最相关的片段（向量召回 + 关键词重排）
 
         只用向量的话，中文短问句的相似度全挤在 0.65~0.75 之间，
         分不出重点（实测问"基础六件套是哪六样"，正确的段落排在第 4 名开外）。
         所以先多召回一些，再用"问句里的词有没有出现在片段里"重排。
+
+        space 语义（三态，别混）：
+        - 不传：用 contextvars 里的当前空间（网页/API 各自独立）
+        - 传 None 或 "all"：不过滤，全库检索
+        - 传具体名字：只查那个空间
         """
         coll = self.files if collection == "files" else self.memory
-        total = coll.count()
+
+        # 记忆库没有空间概念，过滤条件一律不施加
+        where = None
+        if collection == "files":
+            if space is self._UNSET:
+                # 当前空间可能是 "all"（没有界面上下文的入口默认全库），
+                # 这时候要真的不过滤，而不是去查一个叫 "all" 的空间
+                cur = space_mod.current()
+                resolved = space_mod.resolve(cur)
+                where = {"space": resolved} if resolved else None
+            elif isinstance(space, str):
+                resolved = space_mod.resolve(space)
+                where = {"space": resolved} if resolved else None
+            # space 显式传 None → 不过滤
+
+        try:
+            total = coll.count(where=where) if where else coll.count()
+        except Exception:
+            total = coll.count()
         if total == 0:
             return []
 
         # 多召回几倍候选，给重排留空间
         n = min(max(top_k * 4, 12), total)
         kwargs = {"query_texts": [query], "n_results": n}
+        if where:
+            kwargs["where"] = where
         if self.embed_fn:
             kwargs.pop("query_texts")
             kwargs["query_embeddings"] = self.embed_fn([query])
@@ -275,6 +492,7 @@ class RAGStore:
                 {
                     "text": doc,
                     "source": (meta or {}).get("source", "?"),
+                    "space": (meta or {}).get("space", space_mod.DEFAULT_SPACE),
                     # 向量占七成、关键词覆盖占三成：语义相近但没提到关键词的片段会掉下去
                     "score": 0.7 * vec + 0.3 * cover,
                     "vector_score": vec,
@@ -286,9 +504,12 @@ class RAGStore:
         return out[:top_k]
 
     def stats(self) -> dict:
+        spaces = self.spaces()
         return {
             "knowledge_chunks": self.files.count(),
             "memory_chunks": self.memory.count(),
+            "spaces": {s["name"]: s["chunks"] for s in spaces},
+            "space_count": len(spaces),
             "db_path": str(self.persist_dir),
         }
 

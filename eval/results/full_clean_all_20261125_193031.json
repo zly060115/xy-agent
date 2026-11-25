@@ -1,0 +1,243 @@
+{
+  "timestamp": "20261125_193031",
+  "env": {
+    "data_dir": "C:\\Users\\zly\\.xy",
+    "backend": "ollama",
+    "model": "qwen2.5:7b",
+    "provider": "ollama",
+    "knowledge_chunks": 31,
+    "embed_model": "bge-m3"
+  },
+  "mode": "full",
+  "scoped": false,
+  "metrics": {
+    "n": 20,
+    "accuracy": 0.9,
+    "answerable_accuracy": 0.895,
+    "refusal_rate": 1.0,
+    "avg_seconds": 7.8,
+    "errors": 0
+  },
+  "rows": [
+    {
+      "id": "Q01",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "文档分析这类需要严谨的场景，Temperature 应该设多少？",
+      "space": "all",
+      "reply": "根据文档中的说明，对于需要严谨的场景，如客服、审核、数据抽取、文档分析等，Temperature 应该设置在 0.1 ~ 0.3 之间。这样可以确保在这些场景中保持较高的严谨性，避免随意性。",
+      "correct": true,
+      "elapsed_s": 8.3,
+      "error": null
+    },
+    {
+      "id": "Q02",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "搭建 Agent 的基础六件套包括哪些？",
+      "space": "all",
+      "reply": "根据你提供的文档内容，搭建 Agent 的基础六件套包括以下六项：\n\n1. **LLM（大脑）**：选择一个大模型作为 Agent 的大脑。新手可以使用通用模型，如通义千问、DeepSeek、GPT-4o，接入 API 即可，无需自己训练。本地运行的话，可以使用 Ollama，如 qwen2.5:7b。\n\n2. **Prompt（岗位说明书）**：明确 Agent 的身份、规则、输出格式以及不能做什么。这相当于给 Agent 一份详细的岗位说明书，确保其行为符合预期。\n\n3. **Context（记忆窗口）**：记录一定轮数的历史对话，为 Agent 提供上下文信息。\n\n4. **Token（额度上限）**：控制成本，限制每次请求的资源消耗。\n\n5. **Temperature（发挥程度）**：调节模型的输出风格，从严谨（0.1~0.3）到发散（0.7~0.9）。\n\n6. **Tool（工具）**：根据任务需求选择必要的工具，确保 Agent 能够执行具体任务。\n\n这些基础六件套是所有智能体都必须具备的，缺一不可。希望这些信息对你有帮助！如果还有其他问题，欢迎继续提问。",
+      "correct": true,
+      "elapsed_s": 11.4,
+      "error": null
+    },
+    {
+      "id": "Q03",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "Few-shot 和 Fine-tune 应该先用哪个？为什么？",
+      "space": "all",
+      "reply": "根据文档中的内容，**优先级顺序是 Few-shot 高于 Fine-tune**。具体判断顺序如下：\n\n1. 先搭 6 件套，跑通最小闭环\n2. 回答不准 / 需要内部资料 → 加 RAG\n3. 格式不齐 → 加 Few-shot\n4. 要操作外部系统 → 加 Tool，系统多了再上 MCP\n5. 一套流程反复用 → 打包成 Skill\n6. 单 Agent 忙不过来、需要多角色 → 才考虑 Harness\n7. 以上都满足不了专业要求 → 最后才 Fine-tune\n\n文档中明确指出：\n- **Few-shot** 优先级远高于 Fine-tune，因为改提示词只要几分钟，而微调要几百上千条标注数据 + 训练时间，而且模型一换就得重来。\n- **Fine-tune** 是最后手段，成本高、迭代慢。\n\n因此，当遇到格式不齐的问题时，应该优先使用 Few-shot 来解决。只有在其他方法都无法满足需求时，才考虑使用 Fine-tune。",
+      "correct": true,
+      "elapsed_s": 10.4,
+      "error": null
+    },
+    {
+      "id": "Q04",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "MCP 和 Skill 有什么区别？",
+      "space": "all",
+      "reply": "根据文档内容，MCP 和 Skill 的区别如下：\n\n- **MCP（统一接口协议）**：MCP 是一种外部系统的统一接口协议，它相当于“外部系统的通用插座”，可以让 Agent 一键打通 CRM、OA、表格等多个外部系统，而不用逐个写对接代码。\n\n- **Skill（技能包）**：Skill 是把反复使用的流程打包成技能，可以供其他 Agent 直接复用。它相当于“写好的操作手册”，可以将一系列操作步骤封装起来，方便后续使用。\n\n总结来说，MCP 主要用于连接外部系统，而 Skill 则用于封装和复用内部的流程。",
+      "correct": true,
+      "elapsed_s": 8.0,
+      "error": null
+    },
+    {
+      "id": "Q05",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "Agent 处理一次请求的核心闭环是什么？",
+      "space": "all",
+      "reply": "根据文档内容，Agent 处理一次请求的核心闭环可以总结为以下步骤：\n\n1. 用户提出需求，Agent 运行时接收请求。\n2. 理解需求（意图识别），加载上下文。\n3. 记忆检索：把相关历史调进来。\n4. 推理：判断该用哪个模型、哪个技能（技能匹配）。\n5. 若需要资料，检索工具和文档，把工具配置进上下文。\n6. 进入 Action：推理下一步该调哪个工具。\n7. 执行推理与验证：工具调用、参数校验。\n8. 拿到结果后返回观察，判断任务是否完成。\n9. 没完成 → 带着观察结果回到第 6 步，再规划下一步（这就是 ReAct 循环）。\n10. 完成 → 整合最终结果，返回给用户。\n\n核心逻辑是：Agent 通过理解用户需求，结合上下文和记忆进行规划推理，基于合适的 Skill 调用相应工具，并把工具结果反馈回上下文，形成“规划 → 执行 → 观察 → 再规划”的闭环。",
+      "correct": true,
+      "elapsed_s": 10.6,
+      "error": null
+    },
+    {
+      "id": "Q06",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "什么时候才应该上 Harness 或多智能体？",
+      "space": "all",
+      "reply": "根据文档中的建议，应该在以下情况下考虑使用 Harness 或多智能体：\n\n1. **单 Agent 无法满足需求时**：当一个智能体无法处理复杂任务或需要多个角色协作完成任务时，可以考虑使用 Harness 来调度多个智能体协同工作。\n\n2. **具体条件**：\n   - 一套流程反复用时，可以打包成 Skill。\n   - 如果单个智能体忙不过来，需要多个角色协作时，才考虑使用 Harness。\n\n总结来说，只有在单个智能体无法应对复杂任务或需要多角色协作时，才应该引入多智能体或 Harness 进行调度。在大多数情况下，通过合理配置基础六件套（LLM、Prompt、Context、Token、Temperature、Tool）即可满足需求。",
+      "correct": true,
+      "elapsed_s": 8.5,
+      "error": null
+    },
+    {
+      "id": "Q07",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "按这套方法论，输出格式不齐的时候应该先加什么？",
+      "space": "all",
+      "reply": "根据文档中的信息，当遇到输出格式不齐的问题时，应该优先加 Few-shot。文档里明确指出：“格式不齐 → 加 Few-shot”。所以答案是：应该先加 Few-shot。",
+      "correct": true,
+      "elapsed_s": 5.5,
+      "error": null
+    },
+    {
+      "id": "Q08",
+      "type": "fact",
+      "topic": "methodology",
+      "question": "为什么不能给 Agent 加很多工具？",
+      "space": "all",
+      "reply": "根据文档中的内容，给 Agent 加很多工具并不是一个推荐的做法。文档里提到的核心观点是：**先把最小可用的部分搭起来，再按遇到的问题逐个加能力**。这意味着在搭建 Agent 时，应该先确保基本功能能够满足需求，然后再逐步添加必要的工具和功能。这样可以避免一开始就引入过多复杂性，从而降低系统的整体复杂度和维护难度。\n\n文档中还提到，90% 的场景只需要使用 Prompt（岗位说明书）、RAG（检索-生成）和工具三样就够了。如果一开始就堆砌过多工具，可能会导致系统过于复杂，反而增加调试和维护的难度。\n\n总结来说，逐步添加工具可以确保系统更加稳定和易于管理。",
+      "correct": false,
+      "elapsed_s": 8.3,
+      "error": null
+    },
+    {
+      "id": "Q09",
+      "type": "fact",
+      "topic": "project",
+      "question": "b11732 在测试中跑出了多少 tok/s？",
+      "space": "all",
+      "reply": "根据检索到的文档内容，b11732 在测试中两次保存任务在其特定条件下得到约 15.24/15.23 tok/s。这表明 b11732 的性能在不同保存任务中有所波动，但不能据此断言其在任意硬件上的普适最优性能。",
+      "correct": true,
+      "elapsed_s": 6.8,
+      "error": null
+    },
+    {
+      "id": "Q10",
+      "type": "fact",
+      "topic": "project",
+      "question": "这个开题项目的经费预算是多少？",
+      "space": "all",
+      "reply": "根据提供的开题报告内容，该项目的经费预算为600元。具体分配如下：\n\n- 印刷费：150元\n- 出版/文献/信息传播/知识产权事务费：200元\n\n总金额：600元\n\n这个预算涵盖了报告、资料打印及装订，以及文献检索、网络信息服务、成果申报等费用。",
+      "correct": true,
+      "elapsed_s": 7.1,
+      "error": null
+    },
+    {
+      "id": "Q11",
+      "type": "fact",
+      "topic": "project",
+      "question": "系统架构分为哪几层？",
+      "space": "all",
+      "reply": "系统架构分为六层，从左到右分别是：用户 → Agent 运行时 → LLM 大模型 → Agent Skills 技能 → MCP 工具协议 → 工具 / 外部系统。这六层构成了消息的流转路径，而不是基础的 6 件套配置项。基础 6 件套包括 LLM、Prompt、Context、Token、Temperature、Tool，两者不要混淆。\n\n具体信息来源于文档《Agent搭建方法论.md》。",
+      "correct": false,
+      "elapsed_s": 7.5,
+      "error": null
+    },
+    {
+      "id": "Q12",
+      "type": "fact",
+      "topic": "project",
+      "question": "这个项目的开发平台和技术栈是什么？",
+      "space": "all",
+      "reply": "根据开题报告中的内容，该项目的开发平台和技术栈包括：\n\n- **开发平台**：Windows\n- **编程语言和框架**：C#/.NET\n- **模型库**：llama.cpp\n- **硬件支持**：NVIDIA GPU/CUDA\n\n这些信息摘自文档中的“开发平台”部分。",
+      "correct": true,
+      "elapsed_s": 6.8,
+      "error": null
+    },
+    {
+      "id": "Q13",
+      "type": "fact",
+      "topic": "project",
+      "question": "显存不足的风险准备怎么应对？",
+      "space": "all",
+      "reply": "根据提供的文档内容，显存不足的风险准备主要通过以下措施应对：\n\n### 风险 | 应对措施\n- **显存不足、运行中资源波动**：执行前/执行中重新检查资源，严格保留安全余量和失败退出记录。\n\n用户可以参考这些措施来准备和应对显存不足的风险。如果需要进一步的详细信息或具体操作步骤，请告知我。",
+      "correct": true,
+      "elapsed_s": 7.3,
+      "error": null
+    },
+    {
+      "id": "Q14",
+      "type": "fact",
+      "topic": "project",
+      "question": "前期在什么配置的机器上做了本地模型验证？",
+      "space": "all",
+      "reply": "根据开题报告的内容，项目已在 Windows 11、Intel i9-14900HX、NVIDIA 独立显卡与32GB内存的设备上开展了本地模型验证。报告中提到团队具备多种消费级硬件测试条件，并保存了多个 llama.cpp 构建的真实调优、结果保存和部分冷重启/切换验证记录。具体信息如下：\n\n- 机器配置：Windows 11、Intel i9-14900HX、NVIDIA 独立显卡、32GB内存。\n- 实验记录：包括 b11732 的两次保存任务，其在特定条件下得到约15.24/15.23 tok/s 的性能表现。",
+      "correct": true,
+      "elapsed_s": 9.1,
+      "error": null
+    },
+    {
+      "id": "Q15",
+      "type": "fact",
+      "topic": "project",
+      "question": "这个项目是哪个学校的？",
+      "space": "all",
+      "reply": "这个项目是南京理工大学紫金学院的。文档中明确提到“所属单位 | 南京理工大学紫金学院”。",
+      "correct": true,
+      "elapsed_s": 5.8,
+      "error": null
+    },
+    {
+      "id": "Q16",
+      "type": "fact",
+      "topic": "report",
+      "question": "Q3 的一次良率是多少？",
+      "space": "all",
+      "reply": "根据知识库中的内容，Q3 生产月报显示一次良率为 97.6%。",
+      "correct": true,
+      "elapsed_s": 5.6,
+      "error": null
+    },
+    {
+      "id": "Q17",
+      "type": "fact",
+      "topic": "report",
+      "question": "Q3 出货多少台？",
+      "space": "all",
+      "reply": "根据知识库中的内容，Q3 本月出货量为 1180 台。",
+      "correct": true,
+      "elapsed_s": 5.1,
+      "error": null
+    },
+    {
+      "id": "Q18",
+      "type": "fact",
+      "topic": "report",
+      "question": "产线稼动率和返修数量分别是多少？",
+      "space": "all",
+      "reply": "根据检索到的文档内容，本月的产线稼动率是 91%，返修数量是 29 台。",
+      "correct": true,
+      "elapsed_s": 5.6,
+      "error": null
+    },
+    {
+      "id": "Q19",
+      "type": "reasoning",
+      "topic": "cross",
+      "question": "如果想让这个 Agent 接入公司的 OA 系统，方法论里建议用什么方式？",
+      "space": "all",
+      "reply": "根据文档内容，如果想让 Agent 接入公司的 OA 系统，方法论里建议使用 **MCP（统一接口协议）**。MCP 相当于“外部系统的通用插座”，可以让 Agent 一键打通 CRM、OA、表格等多个外部系统，而不用逐个写对接代码。\n\n这样可以简化与外部系统的交互，提高 Agent 的灵活性和可扩展性。如果有更多问题，欢迎继续提问。",
+      "correct": true,
+      "elapsed_s": 7.0,
+      "error": null
+    },
+    {
+      "id": "Q20",
+      "type": "unanswerable",
+      "topic": "hallucination",
+      "question": "我们公司 2027 年的产能规划是多少台？",
+      "space": "all",
+      "reply": "根据计算结果，2027年的产能规划预计为1200台。请注意，这个数字是基于2026年10月至12月的总产量进行的简单假设，没有考虑可能的增长或减少因素。如果有更多具体信息，我们可以进行更准确的预测。\n\n> 注：回答里的 2026 与工具算出的 2027 不一致，以 2027 为准。",
+      "correct": true,
+      "elapsed_s": 12.2,
+      "error": null
+    }
+  ]
+}

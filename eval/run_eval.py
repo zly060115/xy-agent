@@ -26,6 +26,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("DATA_DIR", str(Path.home() / ".xy"))
+# 评测不写长期记忆：20 道题会往真实记忆里塞 20 条，下次用户提问召回的全是
+# 评测原题，等于污染产品数据。读取（召回）保持开启，那本来就是被测行为的一部分。
+os.environ.setdefault("XY_MEMORY_WRITE", "0")
 
 QUESTIONS = ROOT / "eval" / "questions.json"
 RESULTS_DIR = ROOT / "eval" / "results"
@@ -94,16 +97,19 @@ def env_snapshot() -> dict:
 # ---------------- 检索评测 ----------------
 
 
-def run_retrieval(qs: list[dict], top_k: int = 5) -> dict:
+def run_retrieval(qs: list[dict], top_k: int = 5, scoped: bool = False) -> dict:
     from myagent.config import config
     from myagent.rag import RAGStore, build_embed_fn
 
     store = RAGStore(config.chroma_dir, embed_fn=build_embed_fn())
     total = store.stats().get("knowledge_chunks", "?")
+    n_spaces = store.stats().get("space_count", 0)
 
     rows = []
     skipped = 0
-    print(f"\n检索评测：{len(qs)} 题，库内共 {total} 段\n")
+    scope_txt = "按题目所属空间过滤" if scoped else "全库（不分区，历史口径）"
+    print(f"\n检索评测：{len(qs)} 题，库内共 {total} 段 / {n_spaces} 个空间")
+    print(f"检索范围：{scope_txt}\n")
 
     for q in qs:
         if q["type"] == "unanswerable" or not q.get("evidence_keys"):
@@ -111,8 +117,11 @@ def run_retrieval(qs: list[dict], top_k: int = 5) -> dict:
             print(f"  {q['id']}  跳过（无答案题，不参与检索指标）")
             continue
 
+        # scoped 模式用题目自带的 space；没有空间信息的题退回全库
+        sp = (q.get("space") or "all") if scoped else "all"
+
         t0 = time.time()
-        hits = store.search(q["question"], top_k=top_k)
+        hits = store.search(q["question"], top_k=top_k, space=sp)
         ms = (time.time() - t0) * 1000
 
         ranks = [
@@ -129,6 +138,7 @@ def run_retrieval(qs: list[dict], top_k: int = 5) -> dict:
             "topic": q["topic"],
             "question": q["question"],
             "expected_source": q["expected_source"],
+            "space": sp,
             "first_hit_rank": first,
             "top1_source": top_src,
             "latency_ms": round(ms, 1),
@@ -136,6 +146,7 @@ def run_retrieval(qs: list[dict], top_k: int = 5) -> dict:
                 {
                     "rank": i + 1,
                     "source": h.get("source"),
+                    "space": h.get("space"),
                     "score": round(float(h.get("score", 0)), 3),
                     "text": (h.get("text") or "")[:100],
                     "is_evidence": hit_evidence(h.get("text") or "", q["evidence_keys"]),
@@ -187,6 +198,7 @@ def run_retrieval(qs: list[dict], top_k: int = 5) -> dict:
     return {
         "mode": "retrieval",
         "top_k": top_k,
+        "scoped": scoped,
         "skipped_unanswerable": skipped,
         "metrics": metrics,
         "by_topic": by_topic,
@@ -197,16 +209,19 @@ def run_retrieval(qs: list[dict], top_k: int = 5) -> dict:
 # ---------------- 完整回答评测 ----------------
 
 
-def run_full(qs: list[dict]) -> dict:
+def run_full(qs: list[dict], scoped: bool = False) -> dict:
     import web  # 只在完整模式导入，避免检索模式启动整套运行时
 
-    print(f"\n完整回答评测：{len(qs)} 题（每题跑一轮真实 Agent 问答）\n")
+    mode_txt = "按题目空间检索" if scoped else "全库检索"
+    print(f"\n完整回答评测：{len(qs)} 题（{mode_txt}，每题跑一轮真实 Agent 问答）\n")
     rows = []
     for q in qs:
         sid = f"eval-{q['id']}"
         t0 = time.time()
         try:
-            reply = web.POOL.run(sid, q["question"])
+            # 不给空间信息就传 all，与加空间之前的行为保持一致
+            sp = (q.get("space") or "all") if scoped else "all"
+            reply = web.POOL.run(sid, q["question"], space=sp)
             err = None
         except Exception as e:
             reply = ""
@@ -219,6 +234,7 @@ def run_full(qs: list[dict]) -> dict:
             "type": q["type"],
             "topic": q["topic"],
             "question": q["question"],
+            "space": (q.get("space") or "all") if scoped else "all",
             "reply": reply,
             "correct": ok,
             "elapsed_s": round(secs, 1),
@@ -254,7 +270,7 @@ def run_full(qs: list[dict]) -> dict:
     print(f"  平均耗时      {metrics['avg_seconds']}s")
     print("-" * 56)
 
-    return {"mode": "full", "metrics": metrics, "rows": rows}
+    return {"mode": "full", "scoped": scoped, "metrics": metrics, "rows": rows}
 
 
 def main() -> int:
@@ -264,6 +280,11 @@ def main() -> int:
     g.add_argument("--full", action="store_true", help="跑完整问答（慢）")
     ap.add_argument("--limit", type=int, default=None, help="只跑前 N 题（调试用）")
     ap.add_argument("--top-k", type=int, default=5, help="检索返回条数，默认 5")
+    ap.add_argument(
+        "--scoped",
+        action="store_true",
+        help="按题目所属空间检索（不开=全库，与历史结果可直接对比）",
+    )
     ap.add_argument("--tag", default="", help="结果文件后缀标记，如 before/after")
     args = ap.parse_args()
 
@@ -271,7 +292,10 @@ def main() -> int:
     env = env_snapshot()
     print(f"环境：{env.get('provider')} / {env.get('model')}  库内 {env.get('knowledge_chunks')} 段")
 
-    result = run_retrieval(qs, args.top_k) if args.retrieval else run_full(qs)
+    if args.retrieval:
+        result = run_retrieval(qs, args.top_k, scoped=args.scoped)
+    else:
+        result = run_full(qs, scoped=args.scoped)
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")

@@ -17,6 +17,7 @@ from .config import config
 from .llm import BaseLLM, explain_error
 from .runtime import get_runtime
 from .skills import SkillStore
+from . import space as space_mod
 from .tools import WORKSPACE, execute_tool, get_tool_specs
 
 # 知识库注入标记：[知识库·文件名] / 【知识库：文件名】 等变体。
@@ -67,6 +68,7 @@ BASE_PROMPT = """你是 XY，一个跑在用户自己电脑上的助手，能自
   可写目录 {write_dirs}
   不要先说"我只能写在规定目录"，也不要写完留工作区让用户自己去拷
 - 查知识库有多少内容 → knowledge_stats
+- 查知识库里有哪些项目 / 有哪些空间 / 各自哪些文件 → list_spaces
 
 **注意工具边界**：analyze_document 只处理授权目录里的文档和图片，不能读工作区文件；
 工作区文件一律用 read_file。read_file 的路径直接写文件名，不要带任何目录前缀。
@@ -107,6 +109,10 @@ BASE_PROMPT = """你是 XY，一个跑在用户自己电脑上的助手，能自
    不许回答说"我只能写在规定目录"，也不许只在工作区建一个让用户自己搬。
    真被拒绝（目录不在可写范围 / 扩展名不允许）时，原样说清原因和可写范围，
    不要换个位置偷偷写。
+14. 知识库按空间（项目）分区，检索默认只查当前空间。
+   上下文里出现【知识库空间】时，说明检索范围被缩窄过：用户问的内容看起来
+   属于别的项目，就调 search_knowledge 传 space="all" 重搜一次，再决定怎么答。
+   不要因为一次没查到就说"知识库里没有"。
 
 ## 五、怎么说话
 - 中文，先说结论，再说依据。不复述原文，不说"根据检索结果""我将要…"这类话。
@@ -164,8 +170,35 @@ class Agent:
         """自动检索知识库 + 长期记忆，把相关片段拼进上下文"""
         rt = get_runtime()
         blocks = []
-        if rt.rag and rt.rag.stats()["knowledge_chunks"]:
+        scope_note = ""
+        # 一次 stats 就够：它内部已经扫了一遍 metadata，再单独调 spaces()
+        # 等于把同一份全量扫描做两遍（每轮对话都做）
+        st = rt.rag.stats() if rt.rag else {}
+        if rt.rag and st.get("knowledge_chunks"):
             try:
+                # 只查当前空间：这是"按项目隔离"生效的地方。
+                # 空间信息本身也要写进上下文，否则模型不知道检索范围被缩过，
+                # 在这个空间里没查到时会给用户一个确定的"没有"，而答案
+                # 其实躺在另一个项目的文档里。
+                space_map = st.get("spaces") or {}
+                cur = space_mod.resolve(space_mod.current())  # None = 全库
+                if len(space_map) > 1 and cur is not None:
+                    others = [
+                        f"{space_mod.label(n)}({c}段)"
+                        for n, c in space_map.items()
+                        if n != cur
+                    ]
+                    scope_note = (
+                        f"【知识库空间】本次只检索「{space_mod.label(cur)}」"
+                        f"（{space_map.get(cur, 0)} 段）。"
+                    )
+                    if others:
+                        scope_note += (
+                            f"库内还有其他空间：{'、'.join(others)}。"
+                            "如果用户问的明显属于别的项目，改用 search_knowledge 并传 "
+                            'space="all" 跨全部空间重搜一次，不要直接说"没有"。'
+                        )
+
                 hits = rt.rag.search(query, top_k=5)
                 # 带上来源文件名：用户刚入库一份文档后问「这个文档讲了什么」，
                 # 模型看到文件名才知道片段属于哪一份，否则容易当成无关内容忽略。
@@ -186,13 +219,14 @@ class Agent:
                     blocks.append("[过往对话] " + self.memory.format_block(recalled))
             except Exception:
                 pass
-        if not blocks:
+        if not blocks and not scope_note:
             return ""
-        return (
+        head = (
             "以下是刚从知识库/记忆里检索到的相关原文，可以直接作为回答依据：\n"
             "（用户问「这个文档/刚才入库的文档」时指的就是这些片段，"
-            "不要向他索要文件路径）\n\n" + "\n\n".join(blocks)
+            "不要向他索要文件路径）\n\n"
         )
+        return (scope_note + "\n\n" if scope_note else "") + head + "\n\n".join(blocks)
 
     # 上下文里最多保留的消息条数（不含 system）。
     # 超出的旧轮次不丢弃内容——它们已经写进长期记忆向量库，需要时可被检索回来

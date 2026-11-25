@@ -83,7 +83,8 @@ def main():
 
     print("=== 3. 工具清单与只读白名单 ===")
     names = [t["name"] for t in r.json()["tools"]]
-    check("对外工具数 = 10", len(names) == 10, names)
+    # 11 = 原来 10 个 + list_spaces（知识库空间清单，只读）
+    check("对外工具数 = 11", len(names) == 11, names)
     check("不含 run_command", "run_command" not in names, names)
     check("不含 write_file", "write_file" not in names, names)
     check("含 read_local_file", "read_local_file" in names, names)

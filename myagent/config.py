@@ -114,6 +114,16 @@ class Config:
         """用户选择的模型与密钥（界面保存到这里，不进代码库）"""
         return self.data_dir / "settings.json"
 
+    @property
+    def space_state_file(self) -> Path:
+        """上次选中的知识库空间。
+
+        单独存一个文件而不是塞进 settings.json：空间是"界面当前状态"，
+        模型配置是"产品设置"，混在一起的话，清一次模型配置会把用户
+        正在用的项目也一起清掉。
+        """
+        return self.data_dir / "space_state.json"
+
 
 config = Config()
 

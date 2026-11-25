@@ -12,6 +12,7 @@ Gradio 网页端
 再经白名单校验后才解析，避免绕过策略。
 """
 
+import json
 import os
 import queue
 import shutil
@@ -31,6 +32,7 @@ from myagent.config import config
 from myagent.memory import ConversationMemory
 from myagent.sessions import AgentPool
 from myagent import bootstrap, providers, settings
+from myagent import space as space_mod
 from myagent.llm import UnavailableLLM, build_llm, ping
 from myagent.rag import RAGStore, build_embed_fn
 from myagent.runtime import set_runtime
@@ -90,11 +92,79 @@ api_module.bind(POOL, RAG)
 
 # ---------- 回调 ----------
 
-def chat_fn(message: str, history: list):
+def space_choices() -> list[str]:
+    """空间下拉的选项：按片段数倒序，附带段落数方便辨认"""
+    out = []
+    for s in RAG.spaces():
+        out.append(f"{s['label']} · {s['chunks']}段")
+    return out
+
+
+def _space_from_choice(choice: str) -> str:
+    """把「开题报告 · 12段」还原成「开题报告」"""
+    s = (choice or "").strip()
+    if " · " in s:
+        s = s.rsplit(" · ", 1)[0].strip()
+    return space_mod.normalize(s)
+
+
+def default_space() -> str:
+    """默认当前空间：上次用过的那个；没有就取片段最多的。
+
+    不默认「全部」是因为那样等于没做隔离；不默认「通用」是因为
+    三篇文档分完空间后通用是空的，用户一进来检索必然空手而归。
+    记住上次的选择，是因为用户连续几天做同一个项目，
+    每次打开都要重选一遍很烦。
+    """
+    spaces = RAG.spaces()
+    if not spaces:
+        return space_mod.normalize("")
+    names = {s["name"] for s in spaces}
+    last = _load_last_space()
+    if last and last in names:
+        return last
+    return spaces[0]["name"]
+
+
+def _load_last_space() -> str:
+    try:
+        data = json.loads(config.space_state_file.read_text(encoding="utf-8")) or {}
+        return data.get("current", "")
+    except Exception:
+        return ""
+
+
+def _save_last_space(name: str) -> None:
+    try:
+        config.space_state_file.write_text(
+            json.dumps({"current": name}, ensure_ascii=False), encoding="utf-8"
+        )
+    except Exception:
+        pass
+
+
+def space_brief(cur: str | None = None) -> str:
+    """顶部一行：当前空间 + 其它空间概览"""
+    spaces = RAG.spaces()
+    if not spaces:
+        return (
+            "知识库还没有内容。先去「文档入库」上传文件，"
+            "填一个空间名（比如项目名），资料就会按空间分开。"
+        )
+    cur = cur or space_mod.current()
+    others = [f"{s['label']}（{s['chunks']}段）" for s in spaces if s["name"] != cur]
+    txt = f"当前检索范围：**{space_mod.label(cur)}**。"
+    if others:
+        txt += "　其他空间：" + "、".join(others)
+    return txt
+
+
+def chat_fn(message: str, history: list, space_choice: str = ""):
     if not message.strip():
         return "", history
+    sp = _space_from_choice(space_choice) or default_space()
     try:
-        reply = POOL.run("web", message)
+        reply = POOL.run("web", message, space=sp)
     except Exception as e:
         reply = f"出错了：{type(e).__name__}: {e}"
     history = history + [
@@ -104,21 +174,35 @@ def chat_fn(message: str, history: list):
     return "", history
 
 
-def ingest_fn(file_obj):
-    """网页上传 → 解析入库"""
+def ingest_fn(file_obj, space_choice: str = ""):
+    """网页上传 → 解析入库
+
+    space_choice 可以是已有空间（下拉里选的），也可以是用户直接敲的新名字。
+
+    返回 5 个值：结果文本、顶部空间下拉、空间表格、改名下垃、删除下拉。
+    入库可能新建一个空间，这几处不同步的话，用户在「知识库」页看不到刚建的空间，
+    或者下拉里选不到它（Gradio 客户端会直接报 "not in the list of choices"）。
+    """
+    def _upd(msg: str):
+        return msg, gr.update(), gr.update(), gr.update(), gr.update()
+
     if not file_obj:
-        return "请先选择一个文件"
+        return _upd("请先选择一个文件")
+
+    sp = space_mod.normalize(
+        space_choice if space_choice else default_space()
+    )
 
     src = Path(file_obj if isinstance(file_obj, str) else file_obj.name)
     if not src.exists():
-        return f"文件不存在: {src}"
+        return _upd(f"文件不存在: {src}")
 
     # 拷到 uploads 目录，确保在白名单内
     dest = UPLOAD_DIR / src.name
     try:
         shutil.copy2(src, dest)
     except Exception as e:
-        return f"复制失败: {e}"
+        return _upd(f"复制失败: {e}")
 
     from myagent.tools import execute_tool
 
@@ -126,12 +210,25 @@ def ingest_fn(file_obj):
     # 但仍走完整的白名单 + 只读 + 格式校验
     old_mode = GATEWAY.mode
     GATEWAY.mode = "auto_approve"
+    token = space_mod.set_current(sp)
     try:
         result = execute_tool("ingest_local_file", {"path": str(dest)})
     finally:
+        space_mod.reset_current(token)
         GATEWAY.mode = old_mode
 
-    return result
+    opts = space_choices()
+    new_val = next((o for o in opts if _space_from_choice(o) == sp), None)
+    # 刚入库的那个空间就是用户此刻在做的项目，下次打开直接停在这儿
+    _save_last_space(sp)
+
+    manage_upd = gr.update(choices=opts, value=None)
+    top_upd = (
+        gr.update(choices=opts, value=new_val)
+        if new_val
+        else gr.update(choices=opts)
+    )
+    return result, top_upd, spaces_table(sp), manage_upd, manage_upd
 
 
 def _copy_to_uploads(src: Path) -> Path:
@@ -154,7 +251,7 @@ def _copy_to_uploads(src: Path) -> Path:
             raise first_err
 
 
-def analyze_fn(file_obj, also_ingest: bool):
+def analyze_fn(file_obj, also_ingest: bool, space_choice: str = ""):
     """上传文档 → 分析重点（默认不入库），可选同时入库。
 
     用生成器分步推送进度：长文档要跑一两个分钟，
@@ -233,8 +330,11 @@ def analyze_fn(file_obj, also_ingest: bool):
     yield f"正在读取 `{src.name}`（{size_kb} KB）…"
 
     q: queue.Queue = queue.Queue()
+    sp = space_mod.normalize(space_choice) if space_choice else default_space()
 
     def work() -> None:
+        # 子线程不会自动继承 contextvars，当前空间要在这里重新设一次
+        token = space_mod.set_current(sp)
         try:
             analyst = DocumentAnalyst(READER, LLM)
             out = analyst.analyze(str(dest), progress=lambda s: q.put(("p", s)))
@@ -251,6 +351,8 @@ def analyze_fn(file_obj, also_ingest: bool):
             q.put(("done", out))
         except Exception as e:  # noqa: BLE001 - 任何异常都要回传给界面
             q.put(("err", f"{type(e).__name__}: {e}"))
+        finally:
+            space_mod.reset_current(token)
 
     threading.Thread(target=work, daemon=True).start()
 
@@ -270,13 +372,100 @@ def stats_fn():
     s = RAG.stats()
     allowed = [str(d) for d in READER.allowed_dirs]
     writable = [str(d) for d in [config.workspace_dir, *config.write_dirs]]
+    lines = [
+        f"知识库片段: {s['knowledge_chunks']}",
+        f"记忆片段  : {s['memory_chunks']}",
+        f"空间数量  : {s.get('space_count', 0)}",
+    ]
+    for sp in RAG.spaces():
+        lines.append(f"  · {sp['label']}: {sp['chunks']} 段 / {sp['sources']} 个文件")
+    lines += [
+        f"数据库路径: {s['db_path']}",
+        f"可读目录  : {', '.join(allowed)}",
+        f"可写目录  : {', '.join(writable)}",
+        f"支持格式  : {', '.join(READER.info()['allowed_ext'])}",
+    ]
+    return "\n".join(lines)
+
+
+# ---------- 空间管理 ----------
+
+def spaces_table(cur: str | None = None) -> str:
+    """知识库 tab 里的空间一览（Markdown 表格）
+
+    cur 由调用方显式传：Gradio 的回调线程拿不到下拉框的值，
+    读 contextvars 只会得到默认的 "all"，标出来的"当前"是假的。
+    不传就不标——顶部下拉本来已经显示了当前是哪个。
+    """
+    spaces = RAG.spaces()
+    if not spaces:
+        return "知识库还没有内容。去「文档入库」上传文件时会自动建立空间。"
+    rows = ["| 空间 | 片段 | 文件 | 包含 |", "|---|---|---|---|"]
+    for s in spaces:
+        mark = " ← 当前" if cur and s["name"] == cur else ""
+        files = "、".join(s["files"][:4]) or "—"
+        if len(s["files"]) > 4:
+            files += f" 等 {len(s['files'])} 个"
+        rows.append(f"| {s['label']}{mark} | {s['chunks']} | {s['sources']} | {files} |")
+    return "\n".join(rows)
+
+
+def rename_space_fn(old_choice: str, new_name: str):
+    """重命名空间。老名字从下拉来，新名字从文本框来。"""
+    old = _space_from_choice(old_choice)
+    new = (new_name or "").strip()
+    if not old or not new:
+        msg = "请选择要改的空间，并填写新名字"
+        return msg, spaces_table(), gr.update(), gr.update(), gr.update()
+    try:
+        existing = {s["name"] for s in RAG.spaces()}
+        merged = space_mod.normalize(new) in existing
+        n = RAG.rename_space(old, new)
+    except Exception as e:
+        return f"重命名失败：{e}", spaces_table(), gr.update(), gr.update(), gr.update()
+    if n == 0:
+        msg = f"空间「{space_mod.label(old)}」里没有内容，无需重命名"
+        return msg, spaces_table(), gr.update(), gr.update(), gr.update()
+    opts = space_choices()
+    new_norm = space_mod.normalize(new)
+    val = next((o for o in opts if _space_from_choice(o) == new_norm), None)
+    # 上次停在旧名字上的话，跟着改到新名字，否则下次打开会莫名其妙换空间
+    if _load_last_space() == old:
+        _save_last_space(new_norm)
+    tail = "（目标空间已存在，内容合并过去了）" if merged else ""
     return (
-        f"知识库片段: {s['knowledge_chunks']}\n"
-        f"记忆片段  : {s['memory_chunks']}\n"
-        f"数据库路径: {s['db_path']}\n"
-        f"可读目录  : {', '.join(allowed)}\n"
-        f"可写目录  : {', '.join(writable)}\n"
-        f"支持格式  : {', '.join(READER.info()['allowed_ext'])}"
+        f"✅ 已把「{space_mod.label(old)}」改名为「{space_mod.label(new_norm)}」，"
+        f"共 {n} 段{tail}",
+        spaces_table(),
+        gr.update(choices=opts, value=val),
+        gr.update(choices=opts, value=None),
+        gr.update(choices=opts, value=None),
+    )
+
+
+def delete_space_fn(choice: str, confirm: bool):
+    """删除空间。必须勾选确认——这是不可撤销的。"""
+    sp = _space_from_choice(choice)
+    if not sp:
+        return "请选择要删除的空间", spaces_table(), gr.update(), gr.update(), gr.update()
+    if not confirm:
+        return (
+            "请先勾选「我确认删除」，删掉的内容无法恢复",
+            spaces_table(),
+            gr.update(),
+            gr.update(),
+            gr.update(),
+        )
+    n = RAG.delete_space(sp)
+    if _load_last_space() == sp:
+        _save_last_space("")  # 下次由 default_space() 重新挑
+    opts = space_choices()
+    return (
+        f"已删除空间「{space_mod.label(sp)}」的 {n} 段内容",
+        spaces_table(),
+        gr.update(choices=opts, value=(opts[0] if opts else None)),
+        gr.update(choices=opts, value=None),
+        gr.update(choices=opts, value=None),
     )
 
 
@@ -517,6 +706,41 @@ def reset_chat():
     return [], "上下文已清空"
 
 
+def sync_space(choice: str):
+    """顶部空间下拉变化时：记住这次选择，并更新下面的说明行
+
+    记住是为了下次打开还能停在上次那个项目；说明行是给用户确认
+    "这一句确实只查这个空间"。
+    """
+    sp = _space_from_choice(choice) or default_space()
+    _save_last_space(sp)
+    token = space_mod.set_current(sp)
+    try:
+        return space_brief()
+    finally:
+        space_mod.reset_current(token)
+
+
+def refresh_space_ui():
+    """刷新空间下拉选项和说明。
+
+    暂时没有调用点：入库/改名/删除各自返回自己的 gr.update 更直接。
+    留着是因为「手动刷新整个空间 UI」这个动作迟早要用（比如外部 API
+    改了空间，界面要跟上），而且它只依赖公共函数，不会被误删。
+    """
+    opts = space_choices()
+    cur = default_space()
+    val = next((o for o in opts if _space_from_choice(o) == cur), None)
+    token = space_mod.set_current(cur)
+    try:
+        brief = space_brief()
+    finally:
+        space_mod.reset_current(token)
+    return gr.update(choices=opts, value=val), brief
+
+
+
+
 # ---------- 界面 ----------
 
 with gr.Blocks(title="XY") as demo:
@@ -525,6 +749,25 @@ with gr.Blocks(title="XY") as demo:
     # 以前是写死的 f-string，模型 Tab 里明明切成功了，标题还显示旧模型，
     # 用户会以为切换没生效。
     header_model = gr.Markdown(_header_md())
+
+    # ---- 当前空间：全局唯一的事实源，所有 tab 共用 ----
+    # 放在 Tabs 外面是有意的：入库、分析、对话都必须落到同一个空间上，
+    # 三个 tab 各自一个下拉的话，用户很容易传进 A 空间、提问却在 B 空间。
+    _init_opts = space_choices()
+    _init_cur = default_space()
+    # 这里不能调 space_mod.set_current()：那会在 import web 时污染主线程的
+    # contextvar，让 CLI / 脚本这些没界面上下文的入口默认只查一个空间。
+    # 显示用的值直接传给 space_brief 就行。
+    with gr.Row():
+        space_dd = gr.Dropdown(
+            label="当前空间（知识库按项目分区，可直接输入新名字新建）",
+            choices=_init_opts,
+            value=next((o for o in _init_opts if _space_from_choice(o) == _init_cur), None),
+            allow_custom_value=True,
+            scale=2,
+        )
+        space_note = gr.Markdown(space_brief(_init_cur), scale=5)
+    space_dd.change(sync_space, space_dd, space_note, api_visibility="private")
 
     with gr.Tabs():
         with gr.Tab("对话"):
@@ -549,12 +792,15 @@ with gr.Blocks(title="XY") as demo:
             # api_name 必须显式写：同名函数绑两次，Gradio 会自动加 chat_fn_1 这种后缀，
             # API 文档页就变成一堆看不出用途的重复入口。
             send_btn.click(
-                chat_fn, [msg_box, chatbot], [msg_box, chatbot], api_name="chat"
+                chat_fn,
+                [msg_box, chatbot, space_dd],
+                [msg_box, chatbot],
+                api_name="chat",
             )
             # 回车发送与按钮发送是同一个动作，不单独开一个端点
             msg_box.submit(
                 chat_fn,
-                [msg_box, chatbot],
+                [msg_box, chatbot, space_dd],
                 [msg_box, chatbot],
                 api_visibility="private",
             )
@@ -586,11 +832,18 @@ with gr.Blocks(title="XY") as demo:
             )
             an_btn = gr.Button("开始分析", variant="primary")
             an_out = gr.Markdown()
-            an_btn.click(analyze_fn, [an_file, an_ingest], an_out, api_name="analyze")
+            an_btn.click(
+                analyze_fn,
+                [an_file, an_ingest, space_dd],
+                an_out,
+                api_name="analyze",
+            )
 
         with gr.Tab("文档入库"):
             gr.Markdown(
                 "上传 txt / md / pdf / docx，系统会解析、切片、向量化后存入本地知识库。\n\n"
+                "文档会存进顶部选中的**空间**。同一项目的资料放一个空间，"
+                "检索时会先按空间筛，不同项目的同名词不会互相干扰。\n\n"
                 "只想要一份文档的重点，用「文档分析」；想把资料长期沉淀、以后反复查询，用这里。"
             )
             file_input = gr.File(
@@ -598,13 +851,47 @@ with gr.Blocks(title="XY") as demo:
             )
             ingest_btn = gr.Button("解析入库", variant="primary")
             ingest_out = gr.Textbox(label="结果", lines=8, )
-            ingest_btn.click(ingest_fn, file_input, ingest_out, api_name="ingest")
+            # 绑定放在 Tabs 之后：入库要顺带刷新「知识库」页的空间表格和
+            # 管理下拉，那几个组件在这个位置还没创建出来
 
         with gr.Tab("知识库"):
-            gr.Markdown("查看当前知识库状态")
+            gr.Markdown(
+                "### 空间一览\n"
+                "知识库按空间（项目）分区。对话时只检索顶部选中的空间，"
+                "这样「系统架构」这类每份文档都出现的词，不会被另一个项目的段落挤掉。"
+            )
+            kb_table = gr.Markdown(spaces_table())
             stats_btn = gr.Button("刷新状态")
-            stats_out = gr.Textbox(label="状态", lines=6)
+            stats_out = gr.Textbox(label="状态", lines=10)
             stats_btn.click(stats_fn, None, stats_out, api_name="stats")
+
+            with gr.Accordion("管理空间（改名 / 删除）", open=False):
+                with gr.Row():
+                    rename_dd = gr.Dropdown(
+                        label="要改名的空间", choices=space_choices(), scale=2
+                    )
+                    rename_tb = gr.Textbox(label="新名字", scale=2)
+                    rename_btn = gr.Button("改名", scale=1)
+                with gr.Row():
+                    del_dd = gr.Dropdown(
+                        label="要删除的空间", choices=space_choices(), scale=2
+                    )
+                    del_ck = gr.Checkbox(label="我确认删除，无法恢复", scale=2)
+                    del_btn = gr.Button("删除", variant="stop", scale=1)
+                mgmt_out = gr.Markdown()
+
+                rename_btn.click(
+                    rename_space_fn,
+                    [rename_dd, rename_tb],
+                    [mgmt_out, kb_table, space_dd, rename_dd, del_dd],
+                    api_name="space_rename",
+                )
+                del_btn.click(
+                    delete_space_fn,
+                    [del_dd, del_ck],
+                    [mgmt_out, kb_table, space_dd, rename_dd, del_dd],
+                    api_name="space_delete",
+                )
 
         with gr.Tab("模型"):
             gr.Markdown(
@@ -735,6 +1022,16 @@ with gr.Blocks(title="XY") as demo:
             style_btn = gr.Button("应用风格")
             style_out = gr.Textbox(label="结果")
             style_btn.click(save_style, style_box, style_out, api_name="save_style")
+
+    # 入库按钮的绑定：放在 Tabs 之后，因为它要刷新「知识库」页里的
+    # 空间表格和两个管理下拉——那几个组件在「文档入库」tab 的位置还没创建，
+    # 写在那儿会直接 NameError。
+    ingest_btn.click(
+        ingest_fn,
+        [file_input, space_dd],
+        [ingest_out, space_dd, kb_table, rename_dd, del_dd],
+        api_name="ingest",
+    )
 
     # 页面打开时的初始化填充，属于界面内部动作，不对外暴露
     demo.load(stats_fn, None, stats_out, api_visibility="private")

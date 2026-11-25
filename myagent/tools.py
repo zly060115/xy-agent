@@ -368,12 +368,19 @@ def tool_read_local_file(path: str) -> str:
     return _as_data(text, f"{Path(path).name} 的文件内容")
 
 
-def tool_ingest_local_file(path: str) -> str:
-    """解析本地文件 → 切片 → 向量化 → 存入知识库"""
+def tool_ingest_local_file(path: str, space: str | None = None) -> str:
+    """解析本地文件 → 切片 → 向量化 → 存入知识库
+
+    space 为空就落到当前空间（界面上选中的那个）。
+    """
     path = _resolve_input_path(path)
     rt = get_runtime()
     if not rt.reader or not rt.rag:
         return "错误：文件读取或知识库组件未初始化"
+
+    from . import space as space_mod
+
+    sp = space_mod.normalize(space or space_mod.current())
 
     try:
         text = rt.reader.read_text(path)
@@ -387,7 +394,7 @@ def tool_ingest_local_file(path: str) -> str:
         return "文件里没有可提取的文字内容"
 
     try:
-        n = rt.rag.add_file_chunks(path, chunks)
+        n = rt.rag.add_file_chunks(path, chunks, space=sp)
     except Exception as e:
         return f"入库失败: {type(e).__name__}: {e}"
 
@@ -397,7 +404,9 @@ def tool_ingest_local_file(path: str) -> str:
     probe = " ".join(chunks[0].split())[:30]
     verify = ""
     try:
-        back = rt.rag.search(probe, top_k=1)
+        # 验证也要限定在同一空间，否则"写进 A 空间、被 B 空间的同名文件挡住"
+        # 这种情况会被误判成验证通过
+        back = rt.rag.search(probe, top_k=1, space=sp)
         if back and back[0]["source"] == Path(path).name:
             verify = "入库后检索验证: 通过"
         else:
@@ -411,6 +420,7 @@ def tool_ingest_local_file(path: str) -> str:
     return (
         f"✅ 已入库\n"
         f"  文件: {Path(path).name}\n"
+        f"  空间: {space_mod.label(sp)}\n"
         f"  原文: {len(text)} 字符\n"
         f"  切片: {n} 段\n"
         f"  知识库总量: {rt.rag.stats()['knowledge_chunks']} 段\n"
@@ -437,23 +447,68 @@ def tool_analyze_document(path: str) -> str:
 
 # ---------- RAG 检索（无需确认） ----------
 
-def tool_search_knowledge(query: str, top_k: int = 4) -> str:
-    """在已入库的知识库里检索相关片段"""
+def tool_search_knowledge(
+    query: str, top_k: int = 4, space: str | None = None
+) -> str:
+    """在已入库的知识库里检索相关片段
+
+    space 语义：
+    - 不填：查当前空间（用户界面上选中的那个）
+    - 填具体空间名：查那个空间
+    - 填 all：跨所有空间查（用户明确问"所有资料里"时用）
+    """
     rt = get_runtime()
     if not rt.rag:
         return "错误：知识库组件未初始化"
 
+    from . import space as space_mod
+
+    all_spaces = rt.rag.spaces()
     stats = rt.rag.stats()
     if stats["knowledge_chunks"] == 0:
         return "知识库是空的。需要先让用户授权解析某个本地文件入库。"
 
+    # 不填 = 跟着当前空间走。target 为 None 表示全库，
+    # 拼提示语时才知道到底该说"当前空间"还是"全库"
+    req = (space or "").strip()
+    if req:
+        target = None if space_mod.is_all(req) else space_mod.normalize(req)
+    else:
+        target = space_mod.resolve(space_mod.current())
+
     try:
-        hits = rt.rag.search(query, top_k=int(top_k), collection="files")
+        hits = rt.rag.search(
+            query,
+            top_k=int(top_k),
+            collection="files",
+            space="all" if target is None else target,
+        )
     except Exception as e:
         return f"检索失败: {type(e).__name__}: {e}"
 
+    scope_txt = (
+        f"全库（共 {stats['knowledge_chunks']} 段）"
+        if target is None
+        else f"空间「{space_mod.label(target)}」"
+    )
+
     if not hits:
-        return "没有检索到相关内容"
+        # 只在本空间查不到时，主动告诉模型还有别的空间。
+        # 不这么做的话，7B 会直接回"知识库里没有相关内容"，
+        # 而答案其实在另一个项目的文档里——用户看到的就是能力不行。
+        others = [
+            f"{s['label']}({s['chunks']}段)"
+            for s in all_spaces
+            if s["name"] != target
+        ]
+        tip = ""
+        if target is not None and others:
+            tip = (
+                f"\n注意：这只搜了{scope_txt}。其他空间有 {len(others)} 个："
+                f"{'、'.join(others[:8])}。"
+                "如果用户问的可能是别的项目，可以传 space=\"all\" 重搜一次。"
+            )
+        return f"{scope_txt}内没有检索到相关内容。{tip}"
 
     parts = []
     for i, h in enumerate(hits, 1):
@@ -462,8 +517,44 @@ def tool_search_knowledge(query: str, top_k: int = 4) -> str:
         )
     # 把「本次几条」和「库里共几条」分开写：7B 会把 top_k=4 的返回
     # 当成"库里只有 4 段"，用户问"知识库里有多少内容"时就答错（实测过）
-    head = f"本次返回 {len(hits)} 段；知识库共 {stats['knowledge_chunks']} 段"
+    head = f"本次返回 {len(hits)} 段；检索范围：{scope_txt}"
     return _as_data(head + "\n\n" + "\n\n---\n\n".join(parts), "知识库检索片段")
+
+
+def tool_list_spaces() -> str:
+    """列出知识库的所有空间（项目/分区）"""
+    rt = get_runtime()
+    if not rt.rag:
+        return "错误：知识库组件未初始化"
+
+    spaces = rt.rag.spaces()
+    if not spaces:
+        return "知识库是空的，还没有任何空间。上传文档入库时会自动建立空间。"
+
+    from . import space as space_mod
+
+    cur_raw = space_mod.current()
+    cur = None if space_mod.is_all(cur_raw) else space_mod.normalize(cur_raw)
+    lines = []
+    if cur is None:
+        lines.append("- 当前未限定空间（检索范围 = 全部空间）")
+    # 当前空间是空的（比如用户选了个还没上传过东西的项目）时，
+    # 列表里根本没有它，模型会以为"当前空间就是这个列表里的某一个"。
+    # 单独标出来，它才知道该提示用户去入库或者换个空间。
+    elif not any(s["name"] == cur for s in spaces):
+        lines.append(
+            f"- {space_mod.label(cur)}（0 段）← 当前，这个空间还是空的"
+        )
+    for s in spaces:
+        mark = " ← 当前" if cur is not None and s["name"] == cur else ""
+        files = "、".join(s["files"][:5]) or "（无）"
+        lines.append(
+            f"- {s['label']}（{s['chunks']} 段 / {s['sources']} 个文件）{mark}\n"
+            f"  文件: {files}"
+        )
+    return _as_data(
+        f"知识库共 {len(spaces)} 个空间：\n" + "\n".join(lines), "知识库空间列表"
+    )
 
 
 def tool_knowledge_stats() -> str:
@@ -583,15 +674,37 @@ TOOLS = {
         "fn": tool_search_knowledge,
         "spec": {
             "name": "search_knowledge",
-            "description": "在本地知识库中检索相关内容。用户问及已入库文档的问题时优先用这个",
+            "description": (
+                "在本地知识库中检索相关内容。用户问及已入库文档的问题时优先用这个。"
+                "知识库按空间（项目）分区，默认只查当前空间；"
+                "用户问的内容可能属于别的项目时，传 space=\"all\" 跨全部空间搜"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "检索问题或关键词"},
                     "top_k": {"type": "integer", "description": "返回片段数，默认 4"},
+                    "space": {
+                        "type": "string",
+                        "description": (
+                            "可选。空间名，例如「开题报告」；"
+                            "留空 = 当前空间；填 all = 全部空间一起搜"
+                        ),
+                    },
                 },
                 "required": ["query"],
             },
+        },
+    },
+    "list_spaces": {
+        "fn": tool_list_spaces,
+        "spec": {
+            "name": "list_spaces",
+            "description": (
+                "列出知识库里有哪些空间（项目分区）、各自有多少段、包含哪些文件。"
+                "用户问「知识库里都有什么」「有哪些项目」或检索不到想换空间时用"
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
         },
     },
     "knowledge_stats": {
@@ -657,11 +770,19 @@ TOOLS = {
             "name": "ingest_local_file",
             "description": (
                 "把用户授权目录中的文件解析、切片、向量化后存入本地知识库，"
-                "之后可用 search_knowledge 检索。调用会触发用户确认"
+                "之后可用 search_knowledge 检索。"
+                "space 不填则存入当前空间，可以指定空间名把文档归到别的项目。"
+                "调用会触发用户确认"
             ),
             "parameters": {
                 "type": "object",
-                "properties": {"path": {"type": "string", "description": "文件的绝对路径"}},
+                "properties": {
+                    "path": {"type": "string", "description": "文件的绝对路径"},
+                    "space": {
+                        "type": "string",
+                        "description": "可选。存入哪个空间；留空 = 当前空间",
+                    },
+                },
                 "required": ["path"],
             },
         },
@@ -687,6 +808,7 @@ EXTERNAL_SAFE_TOOLS = {
     "search_web",
     "calculator",
     "search_knowledge",
+    "list_spaces",
     "knowledge_stats",
     "list_local_files",
     "read_local_file",

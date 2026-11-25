@@ -35,6 +35,7 @@ import threading
 from mcp.server.mcpserver import MCPServer
 
 from myagent import bootstrap
+from myagent import space as space_mod
 from myagent.agent import Agent
 from myagent.confirm import ConfirmGateway
 from myagent.config import config
@@ -81,11 +82,15 @@ server = MCPServer(name="xy-agent", instructions=INSTRUCTIONS)
 def _run(name: str, args: dict) -> str:
     """统一入口：标来源 + 走 execute_tool（保留确认与白名单校验）。"""
     token = set_origin("mcp")
+    # MCP 宿主没有"当前空间"的概念，不指定就全库查，
+    # 否则默认落到 default 空间，用户会看到"明明入库了却查不到"
+    space_token = space_mod.set_current(args.get("space") or "all")
     try:
         return execute_tool(name, args)
     except Exception as e:  # 工具异常不该让整个 MCP 连接断掉
         return f"工具执行出错: {type(e).__name__}: {e}"
     finally:
+        space_mod.reset_current(space_token)
         reset_origin(token)
 
 
@@ -100,17 +105,19 @@ _agent_lock = threading.Lock()
     description="把你的问题交给 XY 处理：它会检索本地知识库、按需读取文档，"
     "跑完多轮工具调用后给出结论。适合开放式问题。",
 )
-def ask_xy(question: str) -> str:
+def ask_xy(question: str, space: str = "") -> str:
     """问 XY 一个问题，返回它的完整回答。
 
     Args:
         question: 你的问题。可以引用"知识库里那份文档"，它会自己去检索。
+        space: 知识库空间名（按项目分区）；留空 = 全部空间一起查。
     """
     if _STARTUP_ERR:
         return f"XY 的模型当前不可用（{_STARTUP_ERR}），请在网页端重新配置模型后再试。"
 
     global _agent
     token = set_origin("mcp")
+    space_token = space_mod.set_current(space or "all")
     try:
         # 串行：MCP 宿主可能并发调用，但对话历史是共享的，
         # 并发进来会互相污染上下文（这也是 HTTP 那边用会话池的原因）
@@ -126,6 +133,7 @@ def ask_xy(question: str) -> str:
     except Exception as e:
         return f"XY 执行出错: {type(e).__name__}: {e}"
     finally:
+        space_mod.reset_current(space_token)
         reset_origin(token)
 
 
@@ -191,15 +199,27 @@ if "calculator" in _ALLOWED:
 
 if "search_knowledge" in _ALLOWED:
 
-    @server.tool(description="在 XY 的本地知识库里做语义检索")
-    def search_knowledge(query: str, top_k: int = 4) -> str:
+    @server.tool(description="在 XY 的本地知识库里做语义检索（可按空间过滤）")
+    def search_knowledge(query: str, top_k: int = 4, space: str = "") -> str:
         """检索已入库的文档片段。
 
         Args:
             query: 检索词或问句
             top_k: 返回几条，默认 4
+            space: 空间名（知识库按项目分区）；留空 = 全部空间一起搜
         """
-        return _run("search_knowledge", {"query": query, "top_k": top_k})
+        args = {"query": query, "top_k": top_k}
+        # MCP 宿主不知道该用哪个空间，留空就当全库查——与加空间之前的行为一致
+        args["space"] = space or "all"
+        return _run("search_knowledge", args)
+
+
+if "list_spaces" in _ALLOWED:
+
+    @server.tool(description="列出知识库的所有空间（项目分区）及各有多少内容")
+    def list_spaces() -> str:
+        """返回知识库的空间清单。"""
+        return _run("list_spaces", {})
 
 
 if "knowledge_stats" in _ALLOWED:

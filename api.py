@@ -132,6 +132,13 @@ def _pool():
 class ChatIn(BaseModel):
     message: str = Field(..., min_length=1, description="用户这句话")
     session_id: str = Field("default", description="会话标识，同一 id 共享上下文")
+    space: str | None = Field(
+        None,
+        description=(
+            "知识库空间（项目分区）。不传 = 全部空间；"
+            "传具体名字 = 只查那个空间"
+        ),
+    )
 
 
 class ChatOut(BaseModel):
@@ -143,6 +150,9 @@ class ChatOut(BaseModel):
 class SearchIn(BaseModel):
     query: str = Field(..., min_length=1)
     top_k: int = Field(4, ge=1, le=20)
+    space: str | None = Field(
+        None, description="空间名；不传 = 全部空间，传具体名字 = 只查那个空间"
+    )
 
 
 # ---------- 免鉴权：探活 ----------
@@ -155,9 +165,12 @@ def health() -> dict:
     pool = _STATE.get("pool")
     rag = _STATE.get("rag")
     segments = None
+    space_count = None
     if rag is not None:
         try:
-            segments = rag.stats().get("knowledge_chunks")
+            st = rag.stats()
+            segments = st.get("knowledge_chunks")
+            space_count = st.get("space_count")
         except Exception:
             segments = None
     return {
@@ -166,6 +179,7 @@ def health() -> dict:
         "uptime_seconds": int(time.time() - _STATE["started"]),
         "sessions": pool.stats()["sessions"] if pool is not None else 0,
         "knowledge_segments": segments,
+        "knowledge_spaces": space_count,
         "auth": "bearer" if auth_enabled() else "off",
     }
 
@@ -226,7 +240,9 @@ def chat(body: ChatIn) -> ChatOut:
     token = set_origin("api")
     t0 = time.time()
     try:
-        reply = pool.run(body.session_id, body.message)
+        # 外部调用方没有"界面上选中的空间"这个概念，不传就当全库查：
+        # 这与加空间之前的语义一致，不会让老调用方突然查不到东西
+        reply = pool.run(body.session_id, body.message, space=body.space or "all")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}") from e
     finally:
@@ -261,6 +277,7 @@ def chat_stream(body: ChatIn) -> StreamingResponse:
                 body.session_id,
                 body.message,
                 on_step=lambda s: q.put(("step", s)),
+                space=body.space or "all",
             )
         except Exception as e:
             box["error"] = f"{type(e).__name__}: {e}"
@@ -324,22 +341,64 @@ def kb_search(body: SearchIn) -> dict:
     rag = _STATE.get("rag")
     if rag is None:
         raise HTTPException(status_code=503, detail="检索器未就绪")
+    # 同上：不传 space = 全库，保持与加空间之前的调用行为一致
+    where_space = "all" if not body.space else body.space
     try:
-        hits = rag.search(body.query, top_k=body.top_k)
+        hits = rag.search(body.query, top_k=body.top_k, space=where_space)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}") from e
     return {
         "query": body.query,
+        "space": body.space or "all",
         "hits": [
             {
                 "text": h.get("text", ""),
                 "score": round(float(h.get("score", 0.0)), 4),
                 # search() 直接把来源放在顶层 source 上，不在 metadata 里
                 "source": h.get("source"),
+                "space": h.get("space"),
             }
             for h in hits
         ],
     }
+
+
+@router.get("/kb/spaces", summary="知识库空间列表")
+def kb_spaces() -> dict:
+    rag = _STATE.get("rag")
+    if rag is None:
+        raise HTTPException(status_code=503, detail="检索器未就绪")
+    try:
+        spaces = rag.spaces()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}") from e
+    return {"count": len(spaces), "spaces": spaces}
+
+
+@router.post("/kb/spaces/{name}/rename", summary="重命名空间")
+def kb_rename_space(name: str, new_name: str) -> dict:
+    rag = _STATE.get("rag")
+    if rag is None:
+        raise HTTPException(status_code=503, detail="检索器未就绪")
+    try:
+        moved = rag.rename_space(name, new_name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}") from e
+    return {"from": name, "to": new_name, "chunks": moved}
+
+
+@router.delete("/kb/spaces/{name}", summary="删除空间及其全部内容")
+def kb_delete_space(name: str) -> dict:
+    rag = _STATE.get("rag")
+    if rag is None:
+        raise HTTPException(status_code=503, detail="检索器未就绪")
+    try:
+        deleted = rag.delete_space(name)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"{type(e).__name__}: {e}") from e
+    return {"space": name, "deleted_chunks": deleted}
 
 
 @router.get("/sessions", summary="会话池状态")

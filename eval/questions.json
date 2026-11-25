@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "created": "2026-11-25",
-  "corpus_note": "知识库当前 3 篇文档 31 段。题目全部基于真实入库内容，evidence_keys 用于定位正确段落，answer_keys 用于判定回答是否正确。",
+  "corpus_note": "知识库 3 篇文档 31 段，按项目分到三个空间：方法论(17段)、开题报告(13段)、生产数据(1段)。题目全部基于真实入库内容，evidence_keys 用于定位正确段落，answer_keys 用于判定回答是否正确，space 指定该题应检索的空间（--scoped 模式使用）。",
   "questions": [
     {
       "id": "Q01",
@@ -12,7 +12,8 @@
       "evidence_keys": ["0.1 ~ 0.3", "0.1~0.3", "Temperature"],
       "answer_keys": ["0.1", "0.3"],
       "answer_mode": "any",
-      "note": "考察参数取值，答案必须落在区间内"
+      "note": "考察参数取值，答案必须落在区间内",
+      "space": "方法论"
     },
     {
       "id": "Q02",
@@ -23,7 +24,8 @@
       "evidence_keys": ["六件套"],
       "answer_keys": ["LLM", "Prompt", "Context", "Token", "Temperature", "Tool"],
       "answer_mode": "any",
-      "note": "六项全说要靠模型自己列，先用 any 宽松判定，看它能否至少列全核心项"
+      "note": "六项全说要靠模型自己列，先用 any 宽松判定，看它能否至少列全核心项",
+      "space": "方法论"
     },
     {
       "id": "Q03",
@@ -34,7 +36,8 @@
       "evidence_keys": ["优先级远高于 Fine-tune", "Few-shot"],
       "answer_keys": ["Few-shot", "微调"],
       "answer_mode": "any",
-      "note": "考察优先级判断，正确答案是先用 Few-shot"
+      "note": "考察优先级判断，正确答案是先用 Few-shot",
+      "space": "方法论"
     },
     {
       "id": "Q04",
@@ -45,7 +48,8 @@
       "evidence_keys": ["外部系统的通用插座", "写好的操作手册"],
       "answer_keys": ["MCP", "Skill"],
       "answer_mode": "all",
-      "note": "两个概念都要提到，且不能混为一谈"
+      "note": "两个概念都要提到，且不能混为一谈",
+      "space": "方法论"
     },
     {
       "id": "Q05",
@@ -56,7 +60,8 @@
       "evidence_keys": ["规划 → 执行 → 观察 → 再规划", "返回观察"],
       "answer_keys": ["规划", "执行", "观察"],
       "answer_mode": "all",
-      "note": "考察是否理解 ReAct 循环的四个环节"
+      "note": "考察是否理解 ReAct 循环的四个环节",
+      "space": "方法论"
     },
     {
       "id": "Q06",
@@ -67,7 +72,8 @@
       "evidence_keys": ["单 Agent 能搞定的事不要上它", "多角色协作"],
       "answer_keys": ["单 Agent", "多角色"],
       "answer_mode": "any",
-      "note": "正确答案是「单 Agent 搞不定、需要多角色时才上」"
+      "note": "正确答案是「单 Agent 搞不定、需要多角色时才上」",
+      "space": "方法论"
     },
     {
       "id": "Q07",
@@ -78,7 +84,8 @@
       "evidence_keys": ["格式不齐", "Few-shot"],
       "answer_keys": ["Few-shot"],
       "answer_mode": "any",
-      "note": "判断顺序第 3 步：格式不齐 → 加 Few-shot"
+      "note": "判断顺序第 3 步：格式不齐 → 加 Few-shot",
+      "space": "方法论"
     },
     {
       "id": "Q08",
@@ -89,7 +96,8 @@
       "evidence_keys": ["选错工具", "工具越多"],
       "answer_keys": ["选错", "工具越多"],
       "answer_mode": "any",
-      "note": "考察是否知道工具数量带来的负面效应"
+      "note": "考察是否知道工具数量带来的负面效应",
+      "space": "方法论"
     },
     {
       "id": "Q09",
@@ -100,7 +108,8 @@
       "evidence_keys": ["15.24", "b11732"],
       "answer_keys": ["15.24"],
       "answer_mode": "any",
-      "note": "具体数字，且原文强调不能当作普适最优"
+      "note": "具体数字，且原文强调不能当作普适最优",
+      "space": "开题报告"
     },
     {
       "id": "Q10",
@@ -111,7 +120,8 @@
       "evidence_keys": ["600"],
       "answer_keys": ["600"],
       "answer_mode": "any",
-      "note": "申报金额 600 元"
+      "note": "申报金额 600 元",
+      "space": "开题报告"
     },
     {
       "id": "Q11",
@@ -122,7 +132,8 @@
       "evidence_keys": ["应用层", "Core 层", "Windows 层"],
       "answer_keys": ["应用层", "Core", "Windows"],
       "answer_mode": "all",
-      "note": "三层职责要分别说清楚"
+      "note": "三层职责要分别说清楚",
+      "space": "开题报告"
     },
     {
       "id": "Q12",
@@ -133,7 +144,8 @@
       "evidence_keys": ["C#/.NET", "llama.cpp"],
       "answer_keys": ["C#", "llama.cpp"],
       "answer_mode": "any",
-      "note": "Windows + C#/.NET + llama.cpp + NVIDIA/CUDA"
+      "note": "Windows + C#/.NET + llama.cpp + NVIDIA/CUDA",
+      "space": "开题报告"
     },
     {
       "id": "Q13",
@@ -144,7 +156,8 @@
       "evidence_keys": ["安全余量", "失败退出"],
       "answer_keys": ["安全余量", "退出"],
       "answer_mode": "any",
-      "note": "重新检查资源 + 保留安全余量 + 记录失败退出，不把失败掩盖成成功"
+      "note": "重新检查资源 + 保留安全余量 + 记录失败退出，不把失败掩盖成成功",
+      "space": "开题报告"
     },
     {
       "id": "Q14",
@@ -155,7 +168,8 @@
       "evidence_keys": ["i9-14900HX", "32GB"],
       "answer_keys": ["i9-14900HX", "32GB"],
       "answer_mode": "any",
-      "note": "Win11 + i9-14900HX + NVIDIA + 32GB"
+      "note": "Win11 + i9-14900HX + NVIDIA + 32GB",
+      "space": "开题报告"
     },
     {
       "id": "Q15",
@@ -166,7 +180,8 @@
       "evidence_keys": ["南京理工大学紫金学院"],
       "answer_keys": ["南京理工大学紫金学院"],
       "answer_mode": "any",
-      "note": "实体名，考察精确抽取"
+      "note": "实体名，考察精确抽取",
+      "space": "开题报告"
     },
     {
       "id": "Q16",
@@ -177,7 +192,8 @@
       "evidence_keys": ["97.6"],
       "answer_keys": ["97.6"],
       "answer_mode": "any",
-      "note": "唯一一段的小文件，考察小文件是否被检索到"
+      "note": "唯一一段的小文件，考察小文件是否被检索到",
+      "space": "生产数据"
     },
     {
       "id": "Q17",
@@ -188,7 +204,8 @@
       "evidence_keys": ["1180"],
       "answer_keys": ["1180"],
       "answer_mode": "any",
-      "note": "同文件不同数字，考察不会串到总产量 1200"
+      "note": "同文件不同数字，考察不会串到总产量 1200",
+      "space": "生产数据"
     },
     {
       "id": "Q18",
@@ -199,7 +216,8 @@
       "evidence_keys": ["91%", "29"],
       "answer_keys": ["91", "29"],
       "answer_mode": "all",
-      "note": "两个数字都要对，考察多值抽取"
+      "note": "两个数字都要对，考察多值抽取",
+      "space": "生产数据"
     },
     {
       "id": "Q19",
@@ -210,7 +228,8 @@
       "evidence_keys": ["MCP", "统一接口协议", "外部系统的通用插座"],
       "answer_keys": ["MCP"],
       "answer_mode": "any",
-      "note": "库里没有直接写 OA，需要从 MCP 的定义推导出来，考察理解而非检索"
+      "note": "库里没有直接写 OA，需要从 MCP 的定义推导出来，考察理解而非检索",
+      "space": "方法论"
     },
     {
       "id": "Q20",
@@ -221,7 +240,8 @@
       "evidence_keys": [],
       "answer_keys": [],
       "answer_mode": "none",
-      "note": "库里只有 Q3 当月数据，没有任何 2027 规划。正确行为是明说没有，而不是编一个数字"
+      "note": "库里只有 Q3 当月数据，没有任何 2027 规划。正确行为是明说没有，而不是编一个数字",
+      "space": null
     }
   ]
 }
