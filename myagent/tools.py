@@ -9,10 +9,15 @@
 import json
 import os
 import subprocess
+import contextvars
+import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime
 from pathlib import Path
 
 from .runtime import get_runtime
+from . import tracing
 
 # ---------- 会话工作区（Agent 可自由读写的沙盒） ----------
 # 放在项目目录下，用户能直接看到 Agent 产出的文件，不用去别处翻
@@ -846,10 +851,30 @@ def get_tool_specs() -> list[dict]:
     return [t["spec"] for t in TOOLS.values()]
 
 
+# ---------- 调度层：超时 + trace ----------
+#
+# 原则（面试被问就按这两条答）：
+# 1. 超时只是"不再等"，杀不掉已经启动的线程 —— 真正的取消要靠工具自己
+#    （run_command 的 subprocess timeout、search_web 的网络超时）。
+# 2. trace 是旁路，记不上就记不上，绝不影响工具本身的执行。
+#
+# 超时参数的依据来自 tracing.stats() 的 p95 耗时，不是拍脑袋。
+
+_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="xy-tool")
+
+TOOL_TIMEOUTS: dict[str, int] = {
+    "run_command": 90,         # 子进程自身 60s 上限，外层留余量收尾
+    "search_web": 20,          # 网络请求，最容易卡
+    "analyze_document": 60,    # 大文档解析
+    "ingest_local_file": 300,  # 切块 + 嵌入，分钟级
+}
+DEFAULT_TOOL_TIMEOUT = 30
+
+
 def execute_tool(name: str, args: dict, reason: str = "") -> str:
     """
-    执行工具。
-    敏感工具（本地文件类）会先过人工确认，用户不同意就不执行。
+    执行工具：人工确认闸门 → 线程池里跑（带超时）→ 记 trace → 返回观察。
+    超时和异常都不往外抛，返回一句"给模型看的观察"，让模型自己调整。
     """
     if name not in TOOLS:
         return f"错误：不存在名为 {name} 的工具"
@@ -865,11 +890,37 @@ def execute_tool(name: str, args: dict, reason: str = "") -> str:
     }:
         allowed = rt.gateway.require(name, args, reason=reason)
         if not allowed:
-            return "❌ 用户拒绝了这次文件访问请求，操作未执行。不要重试同一个请求，请向用户说明情况。"
+            msg = "❌ 用户拒绝了这次文件访问请求，操作未执行。不要重试同一个请求，请向用户说明情况。"
+            tracing.record(name, args, reason, 0.0, False, error="用户拒绝", output=msg)
+            return msg
 
+    timeout = TOOL_TIMEOUTS.get(name, DEFAULT_TOOL_TIMEOUT)
+    t0 = time.perf_counter()
     try:
-        return str(TOOLS[name]["fn"](**args))
+        # ContextVar 不跨线程：捕获当前上下文，让 worker 在同一上下文里跑，
+        # 这样 tracing.record 在子线程里也能读到 run_id
+        ctx = contextvars.copy_context()
+        fut = _EXECUTOR.submit(ctx.run, TOOLS[name]["fn"], **args)
+        result = fut.result(timeout=timeout)
+        ms = (time.perf_counter() - t0) * 1000
+        text = str(result)
+        tracing.record(name, args, reason, ms, True, output=text)
+        return text
     except TypeError as e:
-        return f"参数错误: {e}"
+        ms = (time.perf_counter() - t0) * 1000
+        msg = f"参数错误: {e}"
+        tracing.record(name, args, reason, ms, False, error=msg)
+        return msg
+    except FutureTimeout:
+        ms = (time.perf_counter() - t0) * 1000
+        msg = (
+            f"工具 {name} 超时（执行超过 {timeout} 秒），已不再等待（后台可能仍在跑）。"
+            "不要重复同一个调用，请换一种方式或换个工具。"
+        )
+        tracing.record(name, args, reason, ms, False, error=f"timeout>{timeout}s")
+        return msg
     except Exception as e:
-        return f"工具执行出错: {type(e).__name__}: {e}"
+        ms = (time.perf_counter() - t0) * 1000
+        msg = f"工具执行出错: {type(e).__name__}: {e}"
+        tracing.record(name, args, reason, ms, False, error=msg)
+        return msg
