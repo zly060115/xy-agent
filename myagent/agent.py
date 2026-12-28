@@ -61,6 +61,74 @@ def _is_freshness_query(goal: str) -> bool:
     return bool(_FRESH_QUERY_RE.search(goal or ""))
 
 
+# 本机动手类请求：用户要在本机目录（桌面/文档/下载等）创建、写入或操作文件。
+# 这类请求绝不能走时效联网——之前「workbudy呢」之后的「在桌面新建一个word文档」
+# 被短追问规则连坐，Bing 搜出一堆壁纸教程，模型就照着教用户自己右键新建。
+_LOCAL_PLACE_RE = re.compile(
+    r"(桌面|文档|下载|文件夹|目录下|本地|电脑上|电脑里|机器上|本机|"
+    r"\bdesktop\b|\bdocuments\b|\bdownloads\b)",
+    re.I,
+)
+_LOCAL_ACTION_RE = re.compile(
+    r"(新建|创建|建一个|建个|写|生成|保存|存到|存进|放到|放到|导出|"
+    r"删除|移动|重命名|复制|打开|运行|执行|跑一下|列一下|看看)",
+    re.I,
+)
+_LOCAL_OBJECT_RE = re.compile(
+    r"(文件|文档|word|docx|txt|markdown|md|表格|csv|json|文件夹|目录|报告|材料)",
+    re.I,
+)
+
+
+def _is_local_action(goal: str) -> bool:
+    g = goal or ""
+    if not _LOCAL_PLACE_RE.search(g):
+        return False
+    if not _LOCAL_ACTION_RE.search(g):
+        return False
+    # 地点 + 动作即认定为本机动手请求，宾语可省略（如「帮我在桌面建个」）
+    return True
+
+
+# 能力问句：「你不能操作吗」「你能直接在我电脑上写文件吗」
+_CAPABILITY_RE = re.compile(
+    r"(你|您).{0,12}(能不能|可不可以|是否可以|不能|无法|不会).{0,12}"
+    r"(操作|动手|控制|写文件|创建|新建|电脑|桌面|本机)"
+    r"|(你|您).{0,4}(能|可以).{0,16}(操作|动手|控制|写文件|创建|新建|电脑上|桌面|本机)"
+    r"|(能不能|可不可以|是否可以).{0,12}(操作|动手)"
+    r"|(不能|无法)直接.{0,8}(操作|在你的?电脑上|在我的?电脑上)",
+    re.I,
+)
+
+
+def _is_capability_query(goal: str) -> bool:
+    return bool(_CAPABILITY_RE.search(goal or ""))
+
+
+# 时效追问的严格入口：只有「实体 + 呢/吗」这类短追问才沿用上一轮的联网模式，
+# 本地操作、能力问句、步骤问法一律不算，防止连坐。
+_FOLLOWUP_STOP_RE = re.compile(
+    r"(桌面|文件|文档|创建|新建|写入|保存|操作|你能|您能|不能|怎么|如何|步骤|"
+    r"教程|代码|python|示例|打开|删除|运行|执行|命令|"
+    r"帮我|给我|请|总结|分析|多少|算一下|查一下)",
+    re.I,
+)
+
+
+def _is_entity_followup(goal: str) -> bool:
+    g = (goal or "").strip()
+    if not g or len(g) > 24:
+        return False
+    if _is_time_query(g) or _is_local_action(g) or _is_capability_query(g):
+        return False
+    if _FOLLOWUP_STOP_RE.search(g):
+        return False
+    return bool(
+        re.search(r"(呢|吗|这个|那个|它|还有|再说说|补充|[?？]$)", g)
+        or len(g) <= 12
+    )
+
+
 # Bing 对整句问句会退化成词典/百科匹配（"当前…"查到"当前是什么意思"），
 # 所以时效问题在 run() 里确定性压成短关键词再搜。
 _FRESH_STOP_RE = re.compile(
@@ -111,6 +179,8 @@ BASE_PROMPT = """你是 XY，一个跑在用户自己电脑上的助手，能自
 - "知识库里 XX 讲了什么" → 上下文已经带了 [知识库] 片段就直接据此回答；
   片段不够再调 search_knowledge 换个问法查一次
 - 用户刚给了具体路径、或刚在界面上传完文档，要"分析"它 → analyze_document
+- 用户说"在桌面/文档/下载 新建、创建、保存一个文件/Word 文档" → 直接调 write_file 传绝对路径，
+  当场把它建出来；不要给手工步骤，不要贴代码，不要说"我不能直接操作你的电脑"
 
 ## 二、只有这三种情况可以不动手
 打招呼闲聊、解释通用概念、给建议或看法。除此之外一律先动手查，不要凭记忆答。
@@ -173,6 +243,10 @@ BASE_PROMPT = """你是 XY，一个跑在用户自己电脑上的助手，能自
    上下文里出现【知识库空间】时，说明检索范围被缩窄过：用户问的内容看起来
    属于别的项目，就调 search_knowledge 传 space="all" 重搜一次，再决定怎么答。
    不要因为一次没查到就说"知识库里没有"。
+15. 你就在用户自己的电脑上运行，能直接创建桌面/文档/下载里的文档。
+   禁止回答"我不能直接在您的电脑上进行操作"；禁止用「打开 Word → 新建」
+   「右键桌面 → 新建」这类手工教程或 Python 示例代码代替实际动手。
+   历史对话里若有这类说法，以本条为准，不要照抄。
 
 ## 五、怎么说话
 - 中文，先说结论，再说依据。不复述原文，不说"根据检索结果""我将要…"这类话。
@@ -211,6 +285,8 @@ class Agent:
         # 7B 会把没做的事说成做完了，光靠提示词管不住，得用工具结果兜底。
         self._write_ok = False
         self._write_retry = 0
+        # 只给手工教程 / 否认本机操作能力时的打回次数，每轮重置
+        self._action_retry = 0
 
     def _build_system(self) -> str:
         prompt = BASE_PROMPT.format(
@@ -364,15 +440,16 @@ class Agent:
         self._number_retry = 0
         self._write_ok = False
         self._write_retry = 0
+        self._action_retry = 0
         self._apply_skills(goal)
 
-        # 时效类判断：当前/最新/流行/排行，或紧接着的短追问（「workbuddy 呢」）。
+        # 时效类判断：当前/最新/流行/排行，或紧接着的短实体追问（「workbuddy 呢」）。
         # 只靠提示词管不住 7B：实测它会拿旧知识库片段回答"当前流行 AI 工具"，
         # 还把 WorkBuddy 猜成"某种多智能体调度工具"。
+        # 短追问必须严格限定为实体追问，否则「在桌面新建一个word文档」这类
+        # 本机动手请求会被连坐联网，搜索结果把模型带偏成只给手工教程。
         is_fresh = _is_freshness_query(goal) or (
-            self._fresh_followup
-            and len((goal or "").strip()) <= 30
-            and not _is_time_query(goal)
+            self._fresh_followup and _is_entity_followup(goal)
         )
         self._fresh_followup = is_fresh
         fresh_web_done = False
@@ -390,6 +467,25 @@ class Agent:
                 f"用户问题：{goal}"
             )
             self._log("  🕒 时间类问题：已直接取 now，跳过记忆与知识库注入")
+        elif _is_local_action(goal) or _is_capability_query(goal):
+            # 本机动手/能力问句：确定性注入真实能力，跳过联网与旧记忆。
+            # 以前「workbudy呢」→「在桌面新建一个word文档」→「你不能操作吗」
+            # 被短追问连坐成联网搜索，Bing 返回壁纸教程，7B 就照着教用户自己动手。
+            paths = "；".join(str(d) for d in config.write_dirs)
+            user_content = (
+                "【本机操作能力】\n"
+                "你运行在用户自己的电脑上，能直接动手办事："
+                "write_file 可把 .txt/.md/.docx/.csv/.json 写到桌面、文档、下载或工作区，"
+                f"可写目录：{paths}，直接传绝对路径；run_command 可在工作区执行命令。\n"
+                "不要说「我不能直接操作你的电脑」，不要只给「打开 Word → 新建」"
+                "或「右键桌面 → 新建」这类手工步骤，也不要贴 Python 代码代替执行。"
+                "用户要求创建桌面文件时立刻调用 write_file 真正建出来，完成后回报完整路径；"
+                "用户只是问能不能操作时，如实回答「能」，说明可以直接帮他做哪几件事，"
+                "若上一轮有没做完的本地请求就直接补做。"
+                "忽略历史对话里任何「不能直接操作电脑」的说法，以本条为准。\n\n"
+                f"用户问题：{goal}"
+            )
+            self._log("  🖥️ 本机操作类问题：已注入真实能力，跳过联网与旧记忆")
         elif is_fresh:
             # 7B 在时效问题上既容易跳过搜索，也容易把 [search_web(...)] 当正文打出来。
             # 跟 now 一样的处理方式：确定性先联网，把实时结果注入，跳过旧记忆/知识库。
@@ -475,6 +571,33 @@ class Agent:
                         }
                     )
                     self._log("  ↻ 检测到「只说不做」，已打回要求真实执行")
+                    continue
+
+                # 第三道：否认本机操作能力，或只给手工教程 / 示例代码却不动手。
+                # 历史里若留着「我不能操作电脑」的旧回复，7B 会照抄，光靠提示词压不住。
+                if (
+                    self._action_retry < 1
+                    and step < self.max_steps
+                    and (_is_local_action(goal) or _is_capability_query(goal))
+                    and self._claims_cannot_act(content or "")
+                ):
+                    self._action_retry += 1
+                    self.messages.append({"role": "assistant", "content": content or ""})
+                    if _is_local_action(goal):
+                        fix = (
+                            "你就在用户本机运行，write_file 能直接写到桌面/文档/下载。"
+                            "不要说不能操作，也不要给手工步骤或 Python 示例代码。"
+                            "现在立刻调用 write_file 把文件创建到用户要求的位置，"
+                            "把完整路径回报给用户。"
+                        )
+                    else:
+                        fix = (
+                            "你就在用户本机运行，能直接创建桌面/文档/下载里的文档。"
+                            "上一条否认操作能力是错的，请如实回答「能」，简要说明能直接"
+                            "帮他做哪些本机操作；如果上一轮的请求还没完成，这次直接调用工具补做。"
+                        )
+                    self.messages.append({"role": "user", "content": fix})
+                    self._log("  ↻ 检测到「否认本机能力/只给手工教程」，已打回要求真实动手")
                     continue
 
                 # 第二道：把「已经写好了」当成事实说出来，但这一轮根本没写成功过。
@@ -638,6 +761,19 @@ class Agent:
             return False
         return any(spec["name"] in text for spec in get_tool_specs())
 
+    _CANNOT_ACT_RE = re.compile(
+        r"(不能|无法|没法)[^。！？\n]{0,14}(直接|在)?[^。！？\n]{0,14}"
+        r"(操作|动手|控制|创建|写入|写文件|您的?电脑|你的?电脑|本机)"
+        r"|我可以指导您|我可以指导你|我只能指导|按(照)?以下步骤|"
+        r"右键(点击)?桌面|打开\s*Microsoft\s*Word|打开\s*Word\s*应用|手工(操作|步骤)",
+        re.I,
+    )
+
+    @classmethod
+    def _claims_cannot_act(cls, text: str) -> bool:
+        """回复里有没有否认本机能力，或只给手工教程而不动手"""
+        return bool(text and cls._CANNOT_ACT_RE.search(text))
+
     @staticmethod
     def _brief(args: dict) -> str:
         parts = []
@@ -695,3 +831,4 @@ class Agent:
     def reset(self):
         self.messages = [{"role": "system", "content": self._build_system()}]
         self._fresh_followup = False
+        self._action_retry = 0
