@@ -27,6 +27,20 @@ _RAG_TAG_RE = re.compile(r"[\[【]\s*知识库\s*[·・:：\-]\s*[^\]】\n]{0,80
 _SRC_LINE_RE = re.compile(r"(?m)^[ \t]*来源[ \t]*[:：][^\n]*\n?")
 _SRC_INLINE_RE = re.compile(r"[（(][ \t]*来源[ \t]*[:：][^）)\n]{0,80}[）)][ \t]*")
 
+# 问"现在几点/今天几号"这类问题：确定性识别，不依赖 7B 判断要不要调 now。
+# 以前它会被长期记忆里带旧时间戳的对话带偏，直接抄出一个过期时间。
+_TIME_QUERY_RE = re.compile(
+    r"(现在|当前|此刻|今天|今日|今儿|这时|这个时间|本机|系统)"
+    r".{0,10}(几点|几时|几号|几月|哪一天|哪天|哪一年|日期|时间|星期|周几|礼拜几|时分)"
+    r"|(几点|几时|几号|几月|今天日期|当前时间|现在时间|真实时间|星期几|周几|礼拜几|今天星期)"
+    r"|\b(what time|current time|what'?s the date|today'?s date|what day is it)\b",
+    re.I,
+)
+
+
+def _is_time_query(goal: str) -> bool:
+    return bool(_TIME_QUERY_RE.search(goal or ""))
+
 
 def scrubbed_rag_tags(text: str) -> str:
     """去掉回答里的知识库注入标记与来源标注，不留重复标点、空行"""
@@ -95,7 +109,8 @@ BASE_PROMPT = """你是 XY，一个跑在用户自己电脑上的助手，能自
 8. 同一个工具、同样的参数不要调第二次。做不成就说明卡在哪，别假装成功。
 9. 需要确认的工具被用户拒绝，就停下来说明，别换参数重试。
 10. 上下文出现「过往对话」块时，里面的名字、偏好、项目信息可以直接用，
-   但不要复述回忆本身，直接回答当前问题。
+   但其中的日期、时刻、数字都可能已经过时，必须先调用工具核实，不许照抄；
+   不要复述回忆本身，直接回答当前问题。
 11. 上下文出现「来源：文件名」后跟一段正文时，那就是已入库文档的原文，可以直接用来回答。
    此时绝不要向用户索要文件路径，也不要说"我无法访问该文档"——
    用户刚入库的文档就在这些片段里。片段答不全时，换一组关键词再调一次
@@ -168,6 +183,10 @@ class Agent:
 
     def _retrieve_context(self, query: str) -> str:
         """自动检索知识库 + 长期记忆，把相关片段拼进上下文"""
+        # 时间类问题绝不注入知识库/记忆：旧对话里存着带时间戳的回答，
+        # 7B 会直接抄那个过期时间而不调 now。真实时间由 run() 确定性注入。
+        if _is_time_query(query):
+            return ""
         rt = get_runtime()
         blocks = []
         scope_note = ""
@@ -222,9 +241,10 @@ class Agent:
         if not blocks and not scope_note:
             return ""
         head = (
-            "以下是刚从知识库/记忆里检索到的相关原文，可以直接作为回答依据：\n"
-            "（用户问「这个文档/刚才入库的文档」时指的就是这些片段，"
-            "不要向他索要文件路径）\n\n"
+            "以下是刚从知识库/记忆里检索到的相关原文，仅供参考：\n"
+            "（用户问「这个文档/刚才入库的文档」时指的就是这些片段，不要向他索要文件路径；"
+            "其中「过往对话」里的日期、时刻、数字、结论都可能已经过时，"
+            "不能直接当答案复述，必须先调用工具核实）\n\n"
         )
         return (scope_note + "\n\n" if scope_note else "") + head + "\n\n".join(blocks)
 
@@ -298,8 +318,20 @@ class Agent:
         self._write_retry = 0
         self._apply_skills(goal)
 
+        # 时间类问题：确定性调用 now 并把权威时间注入，跳过 RAG/记忆。
+        # 提示词写了"必须调 now"仍会被带旧时间戳的记忆压过（实测答成 2026-11-01），
+        # 所以这里用代码兜底：既保证时间真实，也省掉 2.1s 的 embedding 检索。
+        if _is_time_query(goal):
+            now_text = execute_tool("now", {})
+            user_content = (
+                f"【权威系统时间】{now_text}\n"
+                "这是本机当前真实时间，回答时以此为准；"
+                "不要引用记忆、历史对话或知识库里的任何旧日期、旧时刻。\n\n"
+                f"用户问题：{goal}"
+            )
+            self._log("  🕒 时间类问题：已直接取 now，跳过记忆与知识库注入")
         # 自动 RAG 注入
-        if self.use_rag:
+        elif self.use_rag:
             ctx = self._retrieve_context(goal)
             if ctx:
                 user_content = f"{ctx}\n\n---\n\n用户问题：{goal}"
