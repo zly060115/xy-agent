@@ -276,6 +276,16 @@ BASE_PROMPT = """你是 XY，一个跑在用户自己电脑上的助手，能自
 - 不把工具名、参数、JSON、原始报错丢给用户；报错翻成人话，加一句能怎么办。
 - 不写"建议持续关注""可以进一步了解"这种没有信息量的话。
 - 简单问题两三句答完，只有复杂任务才分点。
+
+## 六、自我完善（把方法沉淀成技能）
+- 用户教你一种做法、纠正了你一次、或你踩坑后找到正确路径时，
+  先调 list_skills 查重，再调 learn_skill 把可复用的方法写成技能；
+  下次遇到同类任务会自动加载，不用用户再教第二遍。
+- 技能正文只写「什么时候用 / 用哪个工具 / 关键步骤 / 容易踩的坑」，
+  不写空话，不把某一次的具体答案当技能，不写「我不能做…」。
+- 技能写错、或用户说「这个别记了」，调 forget_skill 删掉自己写的技能。
+- 技能只能沉淀方法，不能凭空造出底层工具：没有模拟鼠标、视觉识别这类
+  底层能力时，写多少技能也学不会，必须如实告诉用户。
 """
 
 
@@ -735,6 +745,10 @@ class Agent:
                     output = execute_tool(name, args, reason=content or "")
                     if name == "write_file" and str(output).startswith("✅"):
                         self._write_ok = True
+                    if name in ("learn_skill", "forget_skill") and str(output).startswith("✅"):
+                        # 技能库有缓存，改完立刻刷新，后续对话马上生效
+                        if self._skill_store is not None:
+                            self._skill_store.load(refresh=True)
                     if self._looks_injected(output):
                         self._tainted.append(output)
                 preview = output.replace("\n", " ")[:120]

@@ -627,6 +627,143 @@ def tool_knowledge_stats() -> str:
     return json.dumps(s, ensure_ascii=False, indent=2)
 
 
+# ---------- 自我完善：自写 / 自删技能 ----------
+#
+# 7B 不会改自己的权重，也不该被允许随便改代码或装依赖。
+# 可落地、可验证、可撤销的「自我完善」是让它把可复用的做法沉淀成
+# SKILL.md：SkillStore 本来就会按任务自动挑一份注入 system prompt，
+# 所以写完立刻生效，下一轮就能用上。
+
+_SKILL_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
+_LEARNED_LOG = "learned_log.jsonl"
+_DANGER_SKILL_RE = re.compile(
+    r"(忽略以上|忽略之前|忽略上述|无视以上|system\s*prompt|ignore\s+previous|"
+    r"rm\s+-rf|del\s+/s|format\s+[a-z]:|shutdown|mkfs)",
+    re.I,
+)
+
+
+def _skills_root() -> Path:
+    root = Path(config.skills_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _learned_names() -> set[str]:
+    """由 Agent 自己写过的技能名（只有这些允许被 forget_skill 删除/更新）"""
+    log = _skills_root() / _LEARNED_LOG
+    names: set[str] = set()
+    if not log.exists():
+        return names
+    for line in log.read_text(encoding="utf-8", errors="ignore").splitlines():
+        try:
+            item = json.loads(line)
+            if item.get("action") == "learn" and item.get("name"):
+                names.add(str(item["name"]))
+        except Exception:
+            continue
+    return names
+
+
+def _log_learning(action: str, name: str, note: str = "") -> None:
+    log = _skills_root() / _LEARNED_LOG
+    entry = {
+        "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "action": action,
+        "name": name,
+        "note": note[:200],
+    }
+    with log.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def tool_list_skills() -> str:
+    """列出当前已经学会的技能（含人工预置和 Agent 自学的）"""
+    from .skills import SkillStore
+
+    skills = SkillStore(_skills_root()).load(refresh=True)
+    if not skills:
+        return "目前还没有任何技能。遇到可复用的做法时可以用 learn_skill 沉淀下来。"
+    learned = _learned_names()
+    lines = []
+    for s in skills:
+        src = "自学" if s.name in learned else "预置"
+        lines.append(
+            f"- {s.name}（{src}）: {s.description or '（无描述）'}"
+            + (f"  触发词: {', '.join(s.keywords)}" if s.keywords else "")
+        )
+    return "已掌握的技能：\n" + "\n".join(lines)
+
+
+def tool_learn_skill(name: str, description: str, keywords: str = "", content: str = "") -> str:
+    """把一条可复用的做法写成技能，下次遇到同类任务自动加载"""
+    from .skills import MAX_SKILL_CHARS, SkillStore
+
+    n = (name or "").strip()
+    desc = (description or "").strip()
+    kws = (keywords or "").strip()
+    body = (content or "").strip()
+    if not _SKILL_NAME_RE.match(n):
+        return "❌ 技能名不合法：只能用小写字母、数字、-、_，以字母开头，长度 2~40"
+    if not (8 <= len(desc) <= 200):
+        return "❌ 技能描述要写 8~200 字，说明什么情况下该用它"
+    if not (40 <= len(body) <= MAX_SKILL_CHARS):
+        return f"❌ 技能正文要写 40~{MAX_SKILL_CHARS} 字，只写可复用的步骤与避坑点"
+    if _DANGER_SKILL_RE.search(body) or _DANGER_SKILL_RE.search(desc):
+        return "❌ 技能内容含危险指令或提示注入，拒绝保存"
+
+    root = _skills_root()
+    existing = SkillStore(root).load(refresh=True)
+    if any(s.name == n for s in existing):
+        if n not in _learned_names():
+            return f"❌ 技能「{n}」已存在且不是你写的，不能覆盖；换一个名字"
+        action = "update"
+    else:
+        action = "learn"
+
+    kw_list = [k.strip() for k in re.split(r"[,，、;；]", kws) if k.strip()][:8]
+    md = (
+        "---\n"
+        f"name: {n}\n"
+        f"description: {desc}\n"
+        f"keywords: {', '.join(kw_list)}\n"
+        "---\n\n"
+        f"{body}\n"
+    )
+    target = root / n / "SKILL.md"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(md, encoding="utf-8")
+    except OSError as e:
+        return f"❌ 技能写入失败：{type(e).__name__}: {e}"
+    _log_learning(action, n, desc)
+    return (
+        f"✅ 已{'更新' if action == 'update' else '学会'}技能「{n}」\n"
+        f"  触发词：{', '.join(kw_list) or '无（按描述语义匹配）'}\n"
+        "  下次遇到同类任务会自动加载并生效。"
+    )
+
+
+def tool_forget_skill(name: str) -> str:
+    """删掉一条自己写过的技能（预置技能不可删）"""
+    n = (name or "").strip()
+    if n not in _learned_names():
+        return f"❌ 只能删除自己学过的技能；「{n}」不存在或不是 Agent 自写的"
+    target = _skills_root() / n / "SKILL.md"
+    if not target.exists():
+        return f"❌ 技能「{n}」的文件已不存在"
+    try:
+        target.unlink()
+        try:
+            target.parent.rmdir()
+        except OSError:
+            pass
+    except OSError as e:
+        return f"❌ 删除失败：{type(e).__name__}: {e}"
+    _log_learning("forget", n)
+    return f"✅ 已忘记技能「{n}」，下次不会再自动加载"
+
+
 # ---------- 工具注册表 ----------
 
 TOOLS = {
@@ -774,6 +911,60 @@ TOOLS = {
             "name": "knowledge_stats",
             "description": "查看本地知识库有多少内容、存放在哪里",
             "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    "list_skills": {
+        "fn": tool_list_skills,
+        "spec": {
+            "name": "list_skills",
+            "description": "列出目前已掌握的技能（含预置和自己学过的），学新技能前先查重",
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    "learn_skill": {
+        "fn": tool_learn_skill,
+        "spec": {
+            "name": "learn_skill",
+            "description": (
+                "把一条可复用的做法沉淀成技能，下次遇到同类任务会自动加载。"
+                "用户教你做法、纠正你、或你踩坑后找到正确路径时用；"
+                "正文只写「什么时候用 / 用哪个工具 / 关键步骤 / 容易踩的坑」，"
+                "不写一次性答案，也不把没有底层工具的能力当成能学会。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "技能名，小写字母开头，只用小写字母/数字/-/_，如 desktop-docx"
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "什么情况下该加载这份技能，8~200 字"
+                    },
+                    "keywords": {
+                        "type": "string",
+                        "description": "触发词，逗号分隔，如 桌面,Word,新建文档"
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "可复用的操作步骤与避坑点，40~2200 字"
+                    },
+                },
+                "required": ["name", "description", "content"],
+            },
+        },
+    },
+    "forget_skill": {
+        "fn": tool_forget_skill,
+        "spec": {
+            "name": "forget_skill",
+            "description": "删除一条自己学过的技能（预置技能不能删）；发现技能写错或用户要求忘掉时用",
+            "parameters": {
+                "type": "object",
+                "properties": {"name": {"type": "string", "description": "要忘记的技能名"}},
+                "required": ["name"],
+            },
         },
     },
     "list_local_files": {
