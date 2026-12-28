@@ -198,6 +198,22 @@ footer {
     line-height: 1.5;
 }
 
+/* 检索范围下拉下的小提示：贴在左栏，不占主界面 */
+#xy-space-note {
+    margin: -4px 0 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+}
+
+#xy-space-note p {
+    font-size: 11px !important;
+    color: #9c968b;
+    margin: 0 !important;
+    line-height: 1.4;
+}
+
 /* 窄窗口下左栏自动收窄，别把主区挤没了 */
 @media (max-width: 720px) {
     #xy-sidebar {

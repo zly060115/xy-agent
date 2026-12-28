@@ -143,22 +143,14 @@ def ingest_space(choice: str) -> str:
 
 
 def space_brief(cur: str | None = None) -> str:
-    """顶部一行：当前空间 + 其它空间概览"""
+    """检索范围下拉下的一行小提示：只说明当前按什么范围查，不占主界面"""
     spaces = RAG.spaces()
-    if not spaces:
-        return (
-            "知识库还没有内容。先去「文档入库」上传文件，"
-            "填一个空间名（比如项目名），资料就会按空间分开。"
-        )
     cur = cur or space_mod.current()
     if space_mod.is_all(cur):
-        names = "、".join(f"{s['label']}（{s['chunks']}段）" for s in spaces)
-        return f"当前检索范围：**全部空间**（不过滤，正常对话）。已有空间：{names}。"
-    others = [f"{s['label']}（{s['chunks']}段）" for s in spaces if s["name"] != cur]
-    txt = f"当前检索范围：**{space_mod.label(cur)}**。"
-    if others:
-        txt += "　其他空间：" + "、".join(others)
-    return txt
+        return "不过滤，跨全部空间检索"
+    hit = next((s for s in spaces if s["name"] == cur), None)
+    chunks = f"（{hit['chunks']}段）" if hit else ""
+    return f"仅检索 **{space_mod.label(cur)}**{chunks}"
 
 
 # ---------- 会话（左栏列表） ----------
@@ -940,15 +932,15 @@ with gr.Blocks(title="XY", fill_width=True) as demo:
                     ),
                     allow_custom_value=True,
                 )
+                space_note = gr.Markdown(
+                    space_brief(_init_cur), elem_id="xy-space-note"
+                )
                 side_model = gr.Markdown(f"模型 · `{LLM.name}`", elem_id="xy-side-model")
 
         # ================= 主区：当前页面 =================
         with gr.Column(scale=1, elem_id="xy-main"):
             # ---------- 对话 ----------
             with gr.Column(visible=True) as page_chat:
-                space_note = gr.Markdown(
-                    space_brief(_init_cur), elem_classes=["page-head"]
-                )
                 chatbot = gr.Chatbot(
                     show_label=False, height=520, elem_id="xy-chat"
                 )
