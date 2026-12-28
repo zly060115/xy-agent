@@ -8,6 +8,7 @@
 
 import json
 import os
+import re
 import subprocess
 import contextvars
 import time
@@ -255,21 +256,76 @@ def tool_run_command(command: str) -> str:
         return f"命令执行出错: {e}"
 
 
-def tool_search_web(query: str) -> str:
-    """搜索网页（DuckDuckGo，无需 API Key）"""
-    try:
-        from duckduckgo_search import DDGS
+def _web_clean(html_text: str) -> str:
+    """把搜索结果里的 HTML 片段压成纯文本"""
+    import html as _html
 
-        results = list(DDGS().text(query, max_results=5))
-        if not results:
-            return "没有搜到结果"
-        body = "\n\n".join(
-            f"[{i+1}] {r.get('title', '')}\n{r.get('body', '')}\n{r.get('href', '')}"
-            for i, r in enumerate(results)
+    return _html.unescape(re.sub(r"<[^>]+>", "", html_text or "")).strip()
+
+
+def _bing_search(query: str, limit: int = 8) -> list[dict]:
+    """直接抓 Bing HTML 结果：DDGS 在本机后端返回 None，不可用"""
+    import requests
+
+    resp = requests.get(
+        "https://www.bing.com/search",
+        params={"q": query},
+        timeout=10,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 Chrome/120 Safari/537.36"
+            )
+        },
+    )
+    resp.raise_for_status()
+    out = []
+    for block in re.findall(r'<li class="b_algo".*?</li>', resp.text, re.S)[:limit]:
+        link = re.search(
+            r'<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>', block, re.S
         )
-        return _as_data(body, "网页搜索结果")
-    except Exception as e:
-        return f"搜索失败: {e}"
+        if not link:
+            continue
+        para = re.search(r"<p[^>]*>(.*?)</p>", block, re.S)
+        body = _web_clean(para.group(1)) if para else ""
+        body = re.sub(r"\s*…\s*阅读更多\s*$", "", body)
+        out.append(
+            {
+                "title": _web_clean(link.group(2)),
+                "body": body,
+                "href": _web_clean(link.group(1)),
+            }
+        )
+    return out
+
+
+def tool_search_web(query: str) -> str:
+    """搜索网页（Bing 直连，失败回退 DDGS，无需 API Key）"""
+    results: list[dict] = []
+    try:
+        results = _bing_search(query)
+    except Exception:
+        results = []
+
+    if not results:
+        try:
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                from duckduckgo_search import DDGS
+
+                results = list(DDGS().text(query, max_results=5))
+        except Exception as e:
+            return f"搜索失败: {type(e).__name__}: {e}"
+
+    if not results:
+        return "没有搜到结果"
+    body = "\n\n".join(
+        f"[{i+1}] {r.get('title', '')}\n{r.get('body', '')}\n{r.get('href', '')}"
+        for i, r in enumerate(results)
+    )
+    return _as_data(body, "网页搜索结果")
 
 
 # ---------- 计算器 ----------
@@ -650,7 +706,7 @@ TOOLS = {
         "fn": tool_search_web,
         "spec": {
             "name": "search_web",
-            "description": "在互联网上搜索信息，返回标题、摘要和链接",
+            "description": "在互联网上搜索实时信息，返回标题、摘要和链接。搜索词要简短、只放核心实体（如「WorkBuddy 腾讯」「AI工具排行」），不要把整句问题直接当搜索词",
             "parameters": {
                 "type": "object",
                 "properties": {"query": {"type": "string", "description": "搜索关键词"}},

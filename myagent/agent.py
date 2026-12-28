@@ -42,6 +42,49 @@ def _is_time_query(goal: str) -> bool:
     return bool(_TIME_QUERY_RE.search(goal or ""))
 
 
+# 问"当前流行哪些 AI 工具 / 最新模型 / 2026 年排行"这类时效问题：
+# 7B 的权重和本地知识库都停在过去，提示词写"必须联网"仍会被检索片段带偏
+# （实测答成"根据我之前检索到的信息…"，还把 WorkBuddy 当成不存在的名词）。
+# 用确定性识别接管，强制先联网核实，并跳过可能过时的知识库/记忆注入。
+_FRESH_QUERY_RE = re.compile(
+    r"(当前|目前|现在|如今|当下|最新|今年|本年度|20\d{2}年|最近|热门|流行|主流|"
+    r"排行|排名|榜单|趋势|新发布|刚发布)"
+    r".{0,14}(AI|人工智能|大模型|模型|工具|产品|应用|软件|助手|Agent|平台|框架|发布|上线|版本)"
+    r"|(AI|人工智能|大模型|模型|工具|产品|应用|软件|助手|Agent|平台|框架)"
+    r".{0,10}(流行|热门|主流|排行|排名|最新|推荐|有哪些|哪个最)"
+    r"|\b(latest|newest|trending|popular|top\s+\d+)\b",
+    re.I,
+)
+
+
+def _is_freshness_query(goal: str) -> bool:
+    return bool(_FRESH_QUERY_RE.search(goal or ""))
+
+
+# Bing 对整句问句会退化成词典/百科匹配（"当前…"查到"当前是什么意思"），
+# 所以时效问题在 run() 里确定性压成短关键词再搜。
+_FRESH_STOP_RE = re.compile(
+    r"(告诉我|请问|帮我|我想知道|介绍一下|说说|当前|目前|现在|如今|当下|"
+    r"最新|今年|本年度|最近|较为|比较|几个|一下|最|流行|热门|主流|"
+    r"发布的|有哪些|哪个|的|呢|吗|啊|？|\?|20\d{2}年)"
+)
+
+
+def _fresh_search_query(goal: str) -> str:
+    q = _FRESH_STOP_RE.sub("", (goal or "").strip()).strip()
+    if not q:
+        q = (goal or "").strip()
+    if (
+        _is_freshness_query(goal)
+        and len(q) <= 12
+        and "排行" not in q
+        and "排名" not in q
+        and "最新" not in q
+    ):
+        q += "排行"
+    return q
+
+
 def scrubbed_rag_tags(text: str) -> str:
     """去掉回答里的知识库注入标记与来源标注，不留重复标点、空行"""
     if not text:
@@ -98,8 +141,10 @@ BASE_PROMPT = """你是 XY，一个跑在用户自己电脑上的助手，能自
    回答时只引用里面的正文，不要把这段标记抄进回答。
 3. 说"已创建""已写入""已完成"之前，必须真的调用过对应工具并拿到成功结果。
    没调用工具就说做完了，属于谎报，绝对禁止。
-4. 检索没命中就直说没找到。不要用常识补一段看起来合理的答案，
-   也不要擅自改去搜别的来源（除非用户要求全网搜）。
+4. 知识库检索没命中就直说没找到，不要用常识补一段看起来合理的答案。
+   但用户问的是「当前 / 最新 / 今年 / 流行 / 排行」这类时效信息时，
+   必须按第一节调用 search_web 取实时结果，不能只拿旧文档或记忆顶上；
+   联网失败就如实说明「无法核实当前信息」，不要说「根据我之前检索到的信息」。
 5. 用 analyze_document 时它已自动识别内嵌图片（OCR 抽文字 + 视觉模型描述）。
    如果它的结果里没有「文档内嵌图片与图表内容」这一节，说明文档确实没图，
    不要说"图片内容未分析"。用 read_file 看工作区文件时不用管这条。
@@ -158,6 +203,8 @@ class Agent:
         # skill 按需注入：同一份只注入一次，避免多轮对话里反复堆叠
         self._skill_store: SkillStore | None = None
         self._loaded_skills: set[str] = set()
+        # 上一轮是时效问题，则紧跟的短追问（如「workbuddy 呢」）也按联网处理
+        self._fresh_followup = False
         # 数字抄错的打回次数，每轮重置，最多一次，防止来回打转
         self._number_retry = 0
         # 本轮是否真的写成功过文件（write_file 拿到 ✅ 才算）。
@@ -185,7 +232,8 @@ class Agent:
         """自动检索知识库 + 长期记忆，把相关片段拼进上下文"""
         # 时间类问题绝不注入知识库/记忆：旧对话里存着带时间戳的回答，
         # 7B 会直接抄那个过期时间而不调 now。真实时间由 run() 确定性注入。
-        if _is_time_query(query):
+        # 时效类问题同理：旧文档和记忆会把模型带偏，必须先联网核实。
+        if _is_time_query(query) or _is_freshness_query(query):
             return ""
         rt = get_runtime()
         blocks = []
@@ -318,6 +366,18 @@ class Agent:
         self._write_retry = 0
         self._apply_skills(goal)
 
+        # 时效类判断：当前/最新/流行/排行，或紧接着的短追问（「workbuddy 呢」）。
+        # 只靠提示词管不住 7B：实测它会拿旧知识库片段回答"当前流行 AI 工具"，
+        # 还把 WorkBuddy 猜成"某种多智能体调度工具"。
+        is_fresh = _is_freshness_query(goal) or (
+            self._fresh_followup
+            and len((goal or "").strip()) <= 30
+            and not _is_time_query(goal)
+        )
+        self._fresh_followup = is_fresh
+        fresh_web_done = False
+        fresh_retry = 0
+
         # 时间类问题：确定性调用 now 并把权威时间注入，跳过 RAG/记忆。
         # 提示词写了"必须调 now"仍会被带旧时间戳的记忆压过（实测答成 2026-11-01），
         # 所以这里用代码兜底：既保证时间真实，也省掉 2.1s 的 embedding 检索。
@@ -330,6 +390,21 @@ class Agent:
                 f"用户问题：{goal}"
             )
             self._log("  🕒 时间类问题：已直接取 now，跳过记忆与知识库注入")
+        elif is_fresh:
+            # 7B 在时效问题上既容易跳过搜索，也容易把 [search_web(...)] 当正文打出来。
+            # 跟 now 一样的处理方式：确定性先联网，把实时结果注入，跳过旧记忆/知识库。
+            sq = _fresh_search_query(goal)
+            web_text = execute_tool("search_web", {"query": sq})
+            fresh_web_done = web_text not in ("没有搜到结果",) and not web_text.startswith("搜索失败")
+            user_content = (
+                f"【实时联网结果（搜索词：{sq}）】\n{web_text}\n"
+                "以上资料是刚联网获取的，回答当前问题必须以它为依据；"
+                "禁止引用知识库或长期记忆里的旧资料，也不要说「根据我之前检索到的信息」。"
+                "资料不够时再用 search_web 换一个更短的关键词补搜一次；"
+                "若联网失败，直接说明「无法核实当前最新信息」，不要拿旧资料拼凑。\n\n"
+                f"用户问题：{goal}"
+            )
+            self._log("  🌐 时效类问题：已联网核实，跳过记忆与知识库注入")
         # 自动 RAG 注入
         elif self.use_rag:
             ctx = self._retrieve_context(goal)
@@ -353,8 +428,38 @@ class Agent:
                 return f"调用模型失败：{hint}"
             content = result.get("content")
             tool_calls = result.get("tool_calls") or []
+            if is_fresh and any(
+                (c.get("function") or {}).get("name") == "search_web" for c in tool_calls
+            ):
+                fresh_web_done = True
 
             if not tool_calls:
+                # 时效问题还没联网就收尾（常见"我将先在网上搜索…"或把
+                # [search_web(...)] 当纯文本打出来），强制打回最多两次。
+                # 通用 _looks_like_plan 只认工具名，抓不到这两种说法。
+                if (
+                    is_fresh
+                    and not fresh_web_done
+                    and fresh_retry < 2
+                    and step < self.max_steps
+                ):
+                    fresh_retry += 1
+                    self.messages.append(
+                        {"role": "assistant", "content": "（刚才只是说了要搜，未真正调用工具）"}
+                    )
+                    self.messages.append(
+                        {
+                            "role": "user",
+                            "content": (
+                                "你还没有真正调用 search_web 工具。"
+                                "请在 tool_calls 里调用 search_web 联网核实，"
+                                "不要把 [search_web(...)] 写在正文里，也不要只在文字里说「我将搜索」。"
+                            ),
+                        }
+                    )
+                    self._log("  ↻ 时效问题未联网，已打回要求调用 search_web")
+                    continue
+
                 # 兜底：小模型常把"描述计划"当成"已经执行"，只说不做。
                 # 这种情况不能直接当完成，要打回去强制它真的动手。
                 if step < self.max_steps and self._looks_like_plan(content or ""):
@@ -589,3 +694,4 @@ class Agent:
 
     def reset(self):
         self.messages = [{"role": "system", "content": self._build_system()}]
+        self._fresh_followup = False

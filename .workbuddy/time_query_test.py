@@ -56,7 +56,7 @@ cn_week = ["星期一", "星期二", "星期三", "星期四", "星期五", "星
 
 cases = [
     ("现在几点？", [now_dt.strftime("%H:%M"), now_dt.strftime("%Y-%m-%d")]),
-    ("今天几号", [now_dt.strftime("%Y-%m-%d"), f"{now_dt.year}年{now_dt.month}月{now_dt.day}日", f"{now_dt.day}号"]),
+    ("今天几号", [now_dt.strftime("%Y-%m-%d"), f"{now_dt.year}年{now_dt.month}月{now_dt.day}日", f"{now_dt.day}号", f"{now_dt.day} 号"]),
     ("当前真实时间是什么", [now_dt.strftime("%Y-%m-%d"), now_dt.strftime("%H:%M"), f"{now_dt.month}月{now_dt.day}日"]),
     ("今天星期几", [cn_week]),
     ("现在几点了？", [now_dt.strftime("%H:%M")]),
