@@ -105,6 +105,21 @@ def _is_capability_query(goal: str) -> bool:
     return bool(_CAPABILITY_RE.search(goal or ""))
 
 
+# GUI 级桌面操控诉求：模拟鼠标/键盘、点击屏幕、操作真实窗口。
+# 这不是 write_file / run_command 能覆盖的能力，不能和「能不能写文件」
+# 混为一谈，也不能被「否认能力」打回规则逼着答「能」。
+_GUI_CONTROL_RE = re.compile(
+    r"(模拟鼠标|鼠标移动|移动鼠标|鼠标点击|控制鼠标|模拟键盘|键盘输入|"
+    r"点击屏幕|操作界面|操作桌面|操控桌面|界面自动化|桌面自动化|"
+    r"通过鼠标|用鼠标|GUI\s*自动|自动点击|真实桌面)",
+    re.I,
+)
+
+
+def _is_gui_control_request(goal: str) -> bool:
+    return bool(_GUI_CONTROL_RE.search(goal or ""))
+
+
 # 时效追问的严格入口：只有「实体 + 呢/吗」这类短追问才沿用上一轮的联网模式，
 # 本地操作、能力问句、步骤问法一律不算，防止连坐。
 _FOLLOWUP_STOP_RE = re.compile(
@@ -119,7 +134,12 @@ def _is_entity_followup(goal: str) -> bool:
     g = (goal or "").strip()
     if not g or len(g) > 24:
         return False
-    if _is_time_query(g) or _is_local_action(g) or _is_capability_query(g):
+    if (
+        _is_time_query(g)
+        or _is_local_action(g)
+        or _is_capability_query(g)
+        or _is_gui_control_request(g)
+    ):
         return False
     if _FOLLOWUP_STOP_RE.search(g):
         return False
@@ -247,6 +267,9 @@ BASE_PROMPT = """你是 XY，一个跑在用户自己电脑上的助手，能自
    禁止回答"我不能直接在您的电脑上进行操作"；禁止用「打开 Word → 新建」
    「右键桌面 → 新建」这类手工教程或 Python 示例代码代替实际动手。
    历史对话里若有这类说法，以本条为准，不要照抄。
+16. 本机工具只有文件读写和工作区命令，没有模拟鼠标/键盘、点击屏幕的 GUI 操控工具。
+   用户要求「模拟鼠标操作界面」时如实说目前做不到，不要把「能创建文件」
+   说成「能操作界面」，也不要为了迎合回答「能」。
 
 ## 五、怎么说话
 - 中文，先说结论，再说依据。不复述原文，不说"根据检索结果""我将要…"这类话。
@@ -467,6 +490,21 @@ class Agent:
                 f"用户问题：{goal}"
             )
             self._log("  🕒 时间类问题：已直接取 now，跳过记忆与知识库注入")
+        elif _is_gui_control_request(goal):
+            # 用户要的是「模拟鼠标点界面」，当前只有文件/命令工具，没有 GUI 操控工具。
+            # 如实说明边界，不许被打回规则逼成「能」，也不许偷换成「我能创建文件」。
+            user_content = (
+                "【本机能力边界】\n"
+                "你目前只有两类本机工具：write_file（可写桌面/文档/下载里的文档）"
+                "和 run_command（在会话工作区执行命令），"
+                "没有模拟鼠标、键盘、点击屏幕或操控桌面窗口的 GUI 工具，"
+                "因此不能移动真实鼠标去点界面。\n"
+                "如实告诉用户当前做不到 GUI 鼠标模拟，简要说明已有能力，"
+                "并说明要实现需要额外接入桌面操控工具（如 pyautogui + 截图定位），"
+                "别把「能创建文件」说成「能模拟鼠标」，也不要为了迎合回答「能」。\n\n"
+                f"用户问题：{goal}"
+            )
+            self._log("  🖱️ GUI 操控诉求：已注入真实能力边界，不触发能力打回")
         elif _is_local_action(goal) or _is_capability_query(goal):
             # 本机动手/能力问句：确定性注入真实能力，跳过联网与旧记忆。
             # 以前「workbudy呢」→「在桌面新建一个word文档」→「你不能操作吗」
@@ -565,8 +603,9 @@ class Agent:
                             "role": "user",
                             "content": (
                                 "你上一条只是在用文字描述计划，并没有真正执行任何工具，"
-                                "任务并没有完成。现在立刻调用需要的工具动手做，"
-                                "不要在回复里描述你打算做什么。"
+                                "任务并没有完成。现在立刻在 tool_calls 里调用需要的工具动手做，"
+                                "不要在回复里描述你打算做什么，也不要把工具调用写成 "
+                                "Python 代码或 Markdown 代码块——写进正文的代码不会被执行。"
                             ),
                         }
                     )
@@ -578,6 +617,7 @@ class Agent:
                 if (
                     self._action_retry < 1
                     and step < self.max_steps
+                    and not _is_gui_control_request(goal)
                     and (_is_local_action(goal) or _is_capability_query(goal))
                     and self._claims_cannot_act(content or "")
                 ):
@@ -617,7 +657,8 @@ class Agent:
                             "role": "user",
                             "content": (
                                 "你说了文件已创建/已写入，但这一轮你并没有调用 write_file，"
-                                "文件实际上不存在。现在立刻调用 write_file 把内容写进去，"
+                                "文件实际上不存在。不要在正文里写 Python 代码假装调用；"
+                                "现在立刻在 tool_calls 里调用 write_file 把内容写进去，"
                                 "路径照用户要求的位置传绝对路径；写完再把结果告诉用户。"
                             ),
                         }
@@ -652,7 +693,14 @@ class Agent:
                 # 打回一次还在说"已写入"，说明它不打算动手了。
                 # 这时不能把假话原样交给用户，也不能存进记忆——
                 # 存进去以后每轮提问都会把"我已在桌面创建文件"当事实复述。
-                fake_write = self._claims_write(final) and not self._write_ok
+                # 只在用户本轮确实要求写文件时才追究「谎报写入」。
+                # 否则能力问句里一句「上一条已为您创建 XX.docx」就会被误判成
+                # 本轮谎报，平白给用户挂一句「你的文件还没有生成」。
+                fake_write = (
+                    self._goal_wants_write(goal)
+                    and self._claims_write(final)
+                    and not self._write_ok
+                )
                 if fake_write:
                     final += (
                         "\n\n⚠️ 补充说明：这次我并没有真正写成功，"

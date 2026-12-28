@@ -14,6 +14,7 @@ from myagent.agent import (  # noqa: E402
     _is_capability_query,
     _is_entity_followup,
     _is_freshness_query,
+    _is_gui_control_request,
     _is_local_action,
 )
 from myagent.config import config  # noqa: E402
@@ -118,6 +119,45 @@ else:
         except OSError:
             pass
     check("测试文件已清理", not any(p.exists() for p in created))
+
+print("=" * 60)
+print("4. GUI 鼠标诉求与「谎报写入」误报")
+gui_q = "我想让你拥有能够模拟鼠标移动，通过移动鼠标操作电脑，而不是内部访问才能操作电脑"
+check("识别 GUI 鼠标诉求", _is_gui_control_request(gui_q))
+check("GUI 诉求不误判为本机写请求", not _is_local_action(gui_q))
+check("GUI 诉求不算写文件请求", not Agent._goal_wants_write(gui_q))
+check("普通能力问句不算 GUI 诉求", not _is_gui_control_request("你不能操作吗"))
+check("桌面写文档不算 GUI 诉求", not _is_gui_control_request("在我桌面上创建一个word文档"))
+
+if desk is not None:
+    agent2 = Agent(llm, verbose=False, memory=ConversationMemory(rag))
+    before2 = set(desk.glob("*.docx")) | set(desk.glob("*.md")) | set(desk.glob("*.txt"))
+
+    b5 = len(tracing.recent(200))
+    q5 = "在我桌面上创建一个word文档里面写XY超神测试"
+    a5 = agent2.run(q5)
+    c5 = tools_since(b5)
+    made = (set(desk.glob("*.docx")) | set(desk.glob("*.md")) | set(desk.glob("*.txt"))) - before2
+    check("写文档真的调用了 write_file", "write_file" in c5, str(c5))
+    check("桌面真的生成了文档", bool(made), str(made))
+    check("回答不带谎报警告", "你的文件还没有生成" not in a5, a5[:200])
+
+    b6 = len(tracing.recent(200))
+    a6 = agent2.run(gui_q)
+    c6 = tools_since(b6)
+    check("GUI 诉求不联网", "search_web" not in c6, str(c6))
+    check("GUI 诉求不写文件", "write_file" not in c6, str(c6))
+    check("如实承认不能模拟鼠标", ("不能" in a6 or "无法" in a6) and "鼠标" in a6, a6[:200])
+    check("不把建文件说成能操作界面", "能。我可以直接在您的桌面" not in a6, a6[:200])
+    check("不误报「文件还没有生成」", "你的文件还没有生成" not in a6, a6[:200])
+
+    for p in made:
+        try:
+            if p.exists():
+                p.unlink()
+        except OSError:
+            pass
+    check("第 4 部分测试文件已清理", not any(p.exists() for p in made))
 
 print("=" * 60)
 print(f"通过 {ok} 项，失败 {fail} 项")
