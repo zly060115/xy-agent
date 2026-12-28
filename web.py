@@ -29,6 +29,7 @@ load_dotenv(Path(__file__).parent / ".env")
 from myagent.agent import Agent
 from myagent.confirm import ConfirmGateway
 from myagent.config import config
+from myagent.conversations import ConversationStore
 from myagent.memory import ConversationMemory
 from myagent.sessions import AgentPool
 from myagent import bootstrap, providers, settings
@@ -78,13 +79,17 @@ def _make_agent() -> Agent:
     )
 
 
-# 会话池：网页固定用 "web"，外部接口用调用方给的 session_id。
+# 会话池：网页按「会话 id」分配实例，外部接口用调用方给的 session_id。
 # 以前这里是 AGENT 模块级单例，两个调用方会共用同一份对话历史。
 POOL = AgentPool(
     _make_agent,
     max_sessions=int(os.getenv("MAX_SESSIONS", "16")),
     ttl=float(os.getenv("SESSION_TTL", "1800")),
 )
+
+# 会话落盘：内存里的 POOL 只管"正在用"的几个，磁盘负责"聊过的全部"。
+# 两者 id 是同一套——切换会话时按 id 从磁盘把消息装回 Agent。
+STORE = ConversationStore()
 
 # 会话池与检索器交给 API 层，必须在 launch 之前
 api_module.bind(POOL, RAG)
@@ -159,19 +164,120 @@ def space_brief(cur: str | None = None) -> str:
     return txt
 
 
-def chat_fn(message: str, history: list, space_choice: str = ""):
+# ---------- 会话（左栏列表） ----------
+
+def conv_choices() -> list[tuple[str, str]]:
+    """左栏列表的选项：(显示标题, 会话 id)
+
+    标题后面带轮次：一堆同名「新对话」光看标题分不出哪个是刚聊的。
+    """
+    out = []
+    for d in STORE.list():
+        label = d["title"]
+        if d["turns"]:
+            label = f"{label}  ·{d['turns']}"
+        out.append((label, d["id"]))
+    return out
+
+
+def hydrate(cid: str) -> None:
+    """把磁盘上的历史装回内存里的 Agent。
+
+    只在内存为空时装：同一会话连着聊，第二轮不该把刚存下去的
+    再叠加一遍（否则每问一句历史就翻一倍）。
+    """
+    if not cid:
+        return
+    try:
+        slot = POOL.get(cid)
+    except Exception:
+        return
+    if len(slot.agent.messages) > 1:
+        return
+    msgs = STORE.load(cid)
+    if msgs:
+        slot.agent.messages.extend(msgs)
+
+
+def chat_fn(message: str, history: list, space_choice: str = "", conv_id: str = ""):
     if not message.strip():
-        return "", history
+        return "", history, gr.update(), conv_id
+
+    cid = (conv_id or "").strip() or STORE.create()
+    hydrate(cid)
     sp = _space_from_choice(space_choice) or default_space()
     try:
-        reply = POOL.run("web", message, space=sp)
+        reply = POOL.run(cid, message, space=sp)
     except Exception as e:
         reply = f"出错了：{type(e).__name__}: {e}"
     history = history + [
         {"role": "user", "content": message},
         {"role": "assistant", "content": reply},
     ]
-    return "", history
+    # 直接存 Agent.messages：里面混着 system / tool 消息，
+    # ConversationStore 会自己过滤，这里不用先清洗
+    try:
+        STORE.save(cid, POOL.get(cid).agent.messages)
+    except Exception as e:
+        print(f"[warn] 会话保存失败 {cid}: {type(e).__name__}: {e}")
+    return "", history, gr.update(choices=conv_choices(), value=cid), cid
+
+
+def switch_conv(cid: str):
+    """点左栏里的历史对话：把消息读出来铺到聊天区
+
+    输出只绑了 [chatbot, conv_title_tb] 两个组件，返回值必须严格是两个；
+    多返回一个会让 Gradio 把 chatbot 整个标成「错误」。
+    """
+    if not cid:
+        return [], ""
+    hydrate(cid)
+    return STORE.load(cid), STORE.title_of(cid)
+
+
+def new_conv():
+    cid = STORE.create()
+    return [], "新对话", gr.update(choices=conv_choices(), value=cid), cid
+
+
+def rename_conv(cid: str, title: str):
+    if not cid:
+        return "先选一个对话", gr.update()
+    if not STORE.rename(cid, title):
+        return "标题不能为空", gr.update()
+    return (
+        f"已改名为「{(title or '').strip()[:20]}」",
+        gr.update(choices=conv_choices(), value=cid),
+    )
+
+
+def delete_conv(cid: str, confirm: bool):
+    """输出绑定 6 个：[mgmt_out, conv_list, conv_state, conv_del_ck, chatbot, conv_title_tb]"""
+    if not cid:
+        return "先选一个对话", gr.update(), cid, gr.update(), [], ""
+    if not confirm:
+        return "请先勾选「确认删除」", gr.update(), cid, gr.update(), gr.update(), gr.update()
+    STORE.delete(cid)
+    POOL.drop(cid)  # 内存里的也扔掉，否则删掉了还能接着聊
+    opts = conv_choices()
+    nxt = opts[0][1] if opts else ""
+    return (
+        "已删除",
+        gr.update(choices=opts, value=nxt or None),
+        nxt,
+        gr.update(value=False),
+        STORE.load(nxt) if nxt else [],
+        STORE.title_of(nxt) if nxt else "新对话",
+    )
+
+
+def reset_chat(cid: str = ""):
+    """清空某个对话的上下文，但保留这个会话本身（标题也保留）。"""
+    if not cid:
+        return [], "没有选中的对话", cid
+    POOL.drop(cid)
+    STORE.save(cid, [])
+    return [], "已清空这个对话的上下文", cid
 
 
 def ingest_fn(file_obj, space_choice: str = ""):
@@ -701,9 +807,10 @@ def clear_model_fn():
     return note + "\n\n" + _status_md()
 
 
-def reset_chat():
-    POOL.each(lambda a: a.reset())
-    return [], "上下文已清空"
+def reset_all_chats() -> str:
+    """把所有存活会话的上下文清掉（API 的 /reset 用）。"""
+    n = POOL.each(lambda a: a.reset())
+    return f"已清空 {n} 个会话的上下文"
 
 
 def sync_space(choice: str):
@@ -743,289 +850,383 @@ def refresh_space_ui():
 
 # ---------- 界面 ----------
 
-with gr.Blocks(title="XY") as demo:
-    gr.Markdown("# XY\n能自己动手办事的本地助手。可以读文档、查知识库、写文件。")
-    # 顶部这条要能刷新：做成组件，切换模型后跟着变。
-    # 以前是写死的 f-string，模型 Tab 里明明切成功了，标题还显示旧模型，
-    # 用户会以为切换没生效。
-    header_model = gr.Markdown(_header_md())
+CSS_PATH = str(Path(__file__).resolve().parent / "assets" / "app.css")
 
-    # ---- 当前空间：全局唯一的事实源，所有 tab 共用 ----
-    # 放在 Tabs 外面是有意的：入库、分析、对话都必须落到同一个空间上，
-    # 三个 tab 各自一个下拉的话，用户很容易传进 A 空间、提问却在 B 空间。
-    _init_opts = space_choices()
-    _init_cur = default_space()
-    # 这里不能调 space_mod.set_current()：那会在 import web 时污染主线程的
-    # contextvar，让 CLI / 脚本这些没界面上下文的入口默认只查一个空间。
-    # 显示用的值直接传给 space_brief 就行。
-    with gr.Row():
-        space_dd = gr.Dropdown(
-            label="当前空间（知识库按项目分区，可直接输入新名字新建）",
-            choices=_init_opts,
-            value=next((o for o in _init_opts if _space_from_choice(o) == _init_cur), None),
-            allow_custom_value=True,
-            scale=2,
-        )
-        space_note = gr.Markdown(space_brief(_init_cur), scale=5)
-    space_dd.change(sync_space, space_dd, space_note, api_visibility="private")
+# 左侧导航：key 既是 Radio 的 value，也是页面 Column 的键
+NAV_ITEMS = [
+    ("chat", "对话"),
+    ("docs", "文档"),
+    ("kb", "知识库"),
+    ("settings", "设置"),
+]
+PAGE_KEYS = [k for k, _ in NAV_ITEMS]
 
-    with gr.Tabs():
-        with gr.Tab("对话"):
-            chatbot = gr.Chatbot(label="对话", height=460)
-            with gr.Row():
-                msg_box = gr.Textbox(
-                    # lines 必须是 1：Gradio 6 的键盘规则是「单行时 Enter 发送、
-                    # 多行时 Enter 换行（要 Shift+Enter 才发送）」。原来写 lines=2，
-                    # 输入框一打开就是多行，按 Enter 只会换行，看起来像发送坏了。
-                    # max_lines 让内容变长时自动撑高，不挤成一行。
-                    placeholder="说个目标，比如：帮我总结知识库里关于 XX 的内容（Enter 发送，Shift+Enter 换行）",
-                    scale=5,
-                    show_label=False,
-                    lines=1,
-                    max_lines=6,
+THEME = gr.themes.Soft(
+    primary_hue="stone",
+    neutral_hue="stone",
+    radius_size=gr.themes.sizes.radius_lg,
+    # 显式列中文字体：Gradio 默认会去 Google Fonts 拉 Inter，
+    # 断网或公司网络拦 CDN 时会白屏等超时，本地工具不该有这种依赖
+    font=[
+        "-apple-system",
+        "BlinkMacSystemFont",
+        "Segoe UI",
+        "Microsoft YaHei",
+        "sans-serif",
+    ],
+)
+
+_init_opts = space_choices()
+_init_cur = default_space()
+
+
+def boot_conv():
+    """页面打开时：把最近一个对话铺出来，没有就留空（等第一句话再建文件）"""
+    opts = conv_choices()
+    if not opts:
+        return [], gr.update(choices=[]), "", "新对话"
+    cid = opts[0][1]
+    return STORE.load(cid), gr.update(choices=opts, value=cid), cid, STORE.title_of(cid)
+
+
+def goto_chat():
+    """切回对话页并把导航选中项同步过去"""
+    return [gr.update(visible=(k == "chat")) for k in PAGE_KEYS] + [
+        gr.update(value="chat")
+    ]
+
+
+with gr.Blocks(title="XY", fill_width=True) as demo:
+    with gr.Row(elem_id="xy-shell", equal_height=False):
+        # ================= 左栏：导航 + 历史对话 =================
+        with gr.Column(scale=0, min_width=252, elem_id="xy-sidebar"):
+            gr.Markdown("# XY\n能自己动手办事的本地助手", elem_id="xy-logo")
+            new_btn = gr.Button(
+                "＋ 新建对话", variant="primary", size="sm", elem_id="xy-new"
+            )
+
+            nav = gr.Radio(
+                choices=[(label, key) for key, label in NAV_ITEMS],
+                value="chat",
+                show_label=False,
+                container=False,
+                elem_id="xy-nav",
+            )
+
+            gr.Markdown("历史对话", elem_id="xy-side-title")
+            conv_list = gr.Radio(
+                choices=conv_choices(),
+                value=None,
+                show_label=False,
+                container=False,
+                elem_id="xy-conv-list",
+            )
+            conv_state = gr.State("")
+
+            with gr.Accordion("管理当前对话", open=False):
+                conv_title_tb = gr.Textbox(
+                    label="标题", lines=1, max_lines=1, placeholder="选中对话后可改"
                 )
-                send_btn = gr.Button("发送", variant="primary", scale=1)
-
-            with gr.Row():
-                reset_btn = gr.Button("清空上下文")
-
-            # api_name 必须显式写：同名函数绑两次，Gradio 会自动加 chat_fn_1 这种后缀，
-            # API 文档页就变成一堆看不出用途的重复入口。
-            send_btn.click(
-                chat_fn,
-                [msg_box, chatbot, space_dd],
-                [msg_box, chatbot],
-                api_name="chat",
-            )
-            # 回车发送与按钮发送是同一个动作，不单独开一个端点
-            msg_box.submit(
-                chat_fn,
-                [msg_box, chatbot, space_dd],
-                [msg_box, chatbot],
-                api_visibility="private",
-            )
-            reset_btn.click(reset_chat, None, [chatbot, msg_box], api_name="reset")
-
-        with gr.Tab("文档分析"):
-            gr.Markdown(
-                "上传文档，直接给你重点：一句话结论、核心要点、关键信息、需要注意的事。\n\n"
-                "**文档里的截图、图表也会一起识别**（先抽取图中文字，纯图形再交给视觉模型看懂）。\n\n"
-                "也可以直接上传一张图片（png / jpg），单独做文字识别和图像理解。"
-            )
-            an_file = gr.File(
-                label="选择文档或图片",
-                file_types=[
-                    ".txt",
-                    ".md",
-                    ".pdf",
-                    ".docx",
-                    ".doc",
-                    ".png",
-                    ".jpg",
-                    ".jpeg",
-                    ".bmp",
-                    ".webp",
-                ],
-            )
-            an_ingest = gr.Checkbox(
-                label="同时存入知识库（之后可以在对话里追问细节）", value=False
-            )
-            an_btn = gr.Button("开始分析", variant="primary")
-            an_out = gr.Markdown()
-            an_btn.click(
-                analyze_fn,
-                [an_file, an_ingest, space_dd],
-                an_out,
-                api_name="analyze",
-            )
-
-        with gr.Tab("文档入库"):
-            gr.Markdown(
-                "上传 txt / md / pdf / docx，系统会解析、切片、向量化后存入本地知识库。\n\n"
-                "文档会存进顶部选中的**空间**。同一项目的资料放一个空间，"
-                "检索时会先按空间筛，不同项目的同名词不会互相干扰。\n\n"
-                "只想要一份文档的重点，用「文档分析」；想把资料长期沉淀、以后反复查询，用这里。"
-            )
-            file_input = gr.File(
-                label="选择文件", file_types=[".txt", ".md", ".pdf", ".docx", ".doc"]
-            )
-            ingest_btn = gr.Button("解析入库", variant="primary")
-            ingest_out = gr.Textbox(label="结果", lines=8, )
-            # 绑定放在 Tabs 之后：入库要顺带刷新「知识库」页的空间表格和
-            # 管理下拉，那几个组件在这个位置还没创建出来
-
-        with gr.Tab("知识库"):
-            gr.Markdown(
-                "### 空间一览\n"
-                "知识库按空间（项目）分区。对话时只检索顶部选中的空间，"
-                "这样「系统架构」这类每份文档都出现的词，不会被另一个项目的段落挤掉。"
-            )
-            kb_table = gr.Markdown(spaces_table())
-            stats_btn = gr.Button("刷新状态")
-            stats_out = gr.Textbox(label="状态", lines=10)
-            stats_btn.click(stats_fn, None, stats_out, api_name="stats")
-
-            with gr.Accordion("管理空间（改名 / 删除）", open=False):
-                with gr.Row():
-                    rename_dd = gr.Dropdown(
-                        label="要改名的空间", choices=space_choices(), scale=2
-                    )
-                    rename_tb = gr.Textbox(label="新名字", scale=2)
-                    rename_btn = gr.Button("改名", scale=1)
-                with gr.Row():
-                    del_dd = gr.Dropdown(
-                        label="要删除的空间", choices=space_choices(), scale=2
-                    )
-                    del_ck = gr.Checkbox(label="我确认删除，无法恢复", scale=2)
-                    del_btn = gr.Button("删除", variant="stop", scale=1)
+                conv_rename_btn = gr.Button("保存标题", size="sm")
+                conv_reset_btn = gr.Button("只清空内容（保留标题）", size="sm")
+                conv_del_ck = gr.Checkbox(label="确认删除，无法恢复", value=False)
+                conv_del_btn = gr.Button("删除这个对话", variant="stop", size="sm")
                 mgmt_out = gr.Markdown()
 
-                rename_btn.click(
-                    rename_space_fn,
-                    [rename_dd, rename_tb],
-                    [mgmt_out, kb_table, space_dd, rename_dd, del_dd],
-                    api_name="space_rename",
-                )
-                del_btn.click(
-                    delete_space_fn,
-                    [del_dd, del_ck],
-                    [mgmt_out, kb_table, space_dd, rename_dd, del_dd],
-                    api_name="space_delete",
-                )
-
-        with gr.Tab("模型"):
-            gr.Markdown(
-                "**换模型不用改代码、不用重启。** 在「快速选择」里点一张卡片就配好；"
-                "密钥每家只填一次，之后点回这家卡片会自动带回。\n\n"
-                "密钥保存在本地数据目录的 `settings.json` 里（不进代码库、不会被推到 GitHub），"
-                "界面只显示掩码。本地 Ollama 不需要密钥。"
-            )
-            model_now = gr.Markdown(_status_md())
-
-            # ---- 快速选择：卡片列表，点一张 = 厂商 + 模型 + 接口地址全配好 ----
-            pick = gr.Radio(
-                choices=[
-                    (card, f"{pid}::{model}")
-                    for pid, model, card in providers.RECOMMENDED
-                ],
-                label="快速选择（点一下自动配好）",
-                show_label=True,
-            )
-            pick_note = gr.Markdown()
-
-            _memo = settings.remembered_providers(config.data_dir)
-            key_tb = gr.Textbox(
-                label="API 密钥（每家只填一次，之后点卡片自动带回）",
-                type="password",
-                value=(settings.remembered(config.data_dir, config.provider).get("api_key") or ""),
-                placeholder=(
-                    f"已记住：{'、'.join(providers.label(p) for p in _memo)}"
-                    if _memo
-                    else "本地模型不需要；云端模型粘贴你自己的密钥，保存后下次自动带回"
-                ),
-            )
-
-            # ---- 高级设置：任意厂商 / 手填模型名 / 接口地址 / 视觉模型 ----
-            with gr.Accordion(
-                "高级设置（手动选厂商、填任意模型名、改接口地址）", open=False
-            ):
-                prov_dd = gr.Dropdown(
-                    label="模型厂商",
-                    choices=providers.choices(),
-                    value=(
-                        config.provider if providers.get(config.provider) else "ollama"
+            with gr.Column(elem_id="xy-side-foot"):
+                space_dd = gr.Dropdown(
+                    label="检索范围",
+                    choices=_init_opts,
+                    value=next(
+                        (o for o in _init_opts if _space_from_choice(o) == _init_cur),
+                        None,
                     ),
-                )
-                prov_note = gr.Markdown(
-                    (providers.get(config.provider) or providers.get("ollama")).note
-                )
-                model_dd = gr.Dropdown(
-                    label="模型名（下拉里是常用值，也可以直接输入任意名字）",
-                    choices=[
-                        (m, m)
-                        for m in (
-                            (
-                                providers.get(config.provider)
-                                or providers.get("ollama")
-                            ).models
-                        )
-                    ],
-                    value=config.model,
                     allow_custom_value=True,
                 )
-                url_tb = gr.Textbox(
-                    label="接口地址",
+                side_model = gr.Markdown(f"模型 · `{LLM.name}`", elem_id="xy-side-model")
+
+        # ================= 主区：当前页面 =================
+        with gr.Column(scale=1, elem_id="xy-main"):
+            # ---------- 对话 ----------
+            with gr.Column(visible=True) as page_chat:
+                space_note = gr.Markdown(
+                    space_brief(_init_cur), elem_classes=["page-head"]
+                )
+                chatbot = gr.Chatbot(
+                    show_label=False, height=520, elem_id="xy-chat"
+                )
+                with gr.Row(elem_id="xy-input-row"):
+                    msg_box = gr.Textbox(
+                        # lines 必须是 1：Gradio 6 的键盘规则是「单行时 Enter 发送、
+                        # 多行时 Enter 换行（要 Shift+Enter 才发送）」。原来写 lines=2，
+                        # 输入框一打开就是多行，按 Enter 只会换行，看起来像发送坏了。
+                        # max_lines 让内容变长时自动撑高，不挤成一行。
+                        placeholder="说个目标，比如：帮我总结知识库里关于 XX 的内容",
+                        scale=5,
+                        show_label=False,
+                        lines=1,
+                        max_lines=6,
+                        elem_id="xy-msg",
+                    )
+                    send_btn = gr.Button(
+                        "发送", variant="primary", scale=0, min_width=76
+                    )
+                gr.Markdown(
+                    "Enter 发送 · Shift+Enter 换行", elem_classes=["chat-hint"]
+                )
+
+            # ---------- 文档 ----------
+            with gr.Column(visible=False) as page_docs:
+                gr.Markdown(
+                    "## 文档分析\n"
+                    "上传文档直接给重点：一句话结论、核心要点、关键信息、需要注意的事。"
+                    "文档里的截图和图表也会一起识别。\n\n"
+                    "也可以直接传一张图片（png / jpg），单独做文字识别和图像理解。",
+                    elem_classes=["page-head"],
+                )
+                an_file = gr.File(
+                    label="选择文档或图片",
+                    file_types=[
+                        ".txt",
+                        ".md",
+                        ".pdf",
+                        ".docx",
+                        ".doc",
+                        ".png",
+                        ".jpg",
+                        ".jpeg",
+                        ".bmp",
+                        ".webp",
+                    ],
+                )
+                an_ingest = gr.Checkbox(
+                    label="同时存入知识库（之后可以在对话里追问细节）", value=False
+                )
+                an_btn = gr.Button("开始分析", variant="primary")
+                an_out = gr.Markdown()
+
+                gr.Markdown("---")
+
+                gr.Markdown(
+                    "## 文档入库\n"
+                    "解析、切片、向量化后存进本地知识库，之后可以反复追问。"
+                    "文档会落到左栏选中的**检索范围**；同一项目的资料放一个空间，"
+                    "不同项目的同名词不会互相干扰。\n\n"
+                    "只想要一份文档的重点，用上面的「文档分析」；"
+                    "想把资料长期沉淀，用这里。",
+                    elem_classes=["page-head"],
+                )
+                file_input = gr.File(
+                    label="选择文件",
+                    file_types=[".txt", ".md", ".pdf", ".docx", ".doc"],
+                )
+                ingest_btn = gr.Button("解析入库", variant="primary")
+                ingest_out = gr.Textbox(label="结果", lines=6)
+
+            # ---------- 知识库 ----------
+            with gr.Column(visible=False) as page_kb:
+                gr.Markdown(
+                    "## 知识库\n"
+                    "按空间（项目）分区。对话时只检索左栏选中的范围，"
+                    "「系统架构」这类每份文档都出现的词，不会被打到另一个项目的段落挤掉。",
+                    elem_classes=["page-head"],
+                )
+                kb_table = gr.Markdown(spaces_table())
+                stats_btn = gr.Button("刷新状态", size="sm")
+                stats_out = gr.Textbox(label="状态", lines=8)
+
+                with gr.Accordion("管理空间（改名 / 删除）", open=False):
+                    with gr.Row():
+                        rename_dd = gr.Dropdown(
+                            label="要改名的空间", choices=space_choices(), scale=2
+                        )
+                        rename_tb = gr.Textbox(label="新名字", scale=2)
+                        rename_btn = gr.Button("改名", scale=1)
+                    with gr.Row():
+                        del_dd = gr.Dropdown(
+                            label="要删除的空间", choices=space_choices(), scale=2
+                        )
+                        del_ck = gr.Checkbox(label="我确认删除，无法恢复", scale=2)
+                        del_btn = gr.Button("删除", variant="stop", scale=1)
+                    mgmt_space_out = gr.Markdown()
+
+            # ---------- 设置 ----------
+            with gr.Column(visible=False) as page_settings:
+                gr.Markdown("## 模型", elem_classes=["page-head"])
+                gr.Markdown(
+                    "换模型不用改代码、不用重启。在「快速选择」里点一张卡片就配好；"
+                    "密钥每家只填一次，之后点回这家卡片会自动带回。\n\n"
+                    "密钥保存在本地数据目录的 `settings.json` 里（不进代码库），"
+                    "界面只显示掩码。本地 Ollama 不需要密钥。"
+                )
+                model_now = gr.Markdown(_status_md())
+
+                pick = gr.Radio(
+                    choices=[
+                        (card, f"{pid}::{model}")
+                        for pid, model, card in providers.RECOMMENDED
+                    ],
+                    label="快速选择（点一下自动配好）",
+                    show_label=True,
+                )
+                pick_note = gr.Markdown()
+
+                _memo = settings.remembered_providers(config.data_dir)
+                key_tb = gr.Textbox(
+                    label="API 密钥（每家只填一次，之后点卡片自动带回）",
+                    type="password",
                     value=(
-                        config.base_url if config.backend == "api" else config.ollama_host
+                        settings.remembered(config.data_dir, config.provider).get(
+                            "api_key"
+                        )
+                        or ""
+                    ),
+                    placeholder=(
+                        f"已记住：{'、'.join(providers.label(p) for p in _memo)}"
+                        if _memo
+                        else "本地模型不需要；云端模型粘贴你自己的密钥，保存后下次自动带回"
                     ),
                 )
-                vis_tb = gr.Textbox(
-                    label="视觉模型（可留空 = 只用 OCR 读图里的文字）",
-                    value=config.vision_model,
-                    placeholder="例如 glm-5.3-flash；留空则不做图像理解",
+
+                with gr.Accordion(
+                    "高级设置（手动选厂商、填任意模型名、改接口地址）", open=False
+                ):
+                    prov_dd = gr.Dropdown(
+                        label="模型厂商",
+                        choices=providers.choices(),
+                        value=(
+                            config.provider
+                            if providers.get(config.provider)
+                            else "ollama"
+                        ),
+                    )
+                    prov_note = gr.Markdown(
+                        (providers.get(config.provider) or providers.get("ollama")).note
+                    )
+                    model_dd = gr.Dropdown(
+                        label="模型名（下拉里是常用值，也可以直接输入任意名字）",
+                        choices=[
+                            (m, m)
+                            for m in (
+                                (
+                                    providers.get(config.provider)
+                                    or providers.get("ollama")
+                                ).models
+                            )
+                        ],
+                        value=config.model,
+                        allow_custom_value=True,
+                    )
+                    url_tb = gr.Textbox(
+                        label="接口地址",
+                        value=(
+                            config.base_url
+                            if config.backend == "api"
+                            else config.ollama_host
+                        ),
+                    )
+                    vis_tb = gr.Textbox(
+                        label="视觉模型（可留空 = 只用 OCR 读图里的文字）",
+                        value=config.vision_model,
+                        placeholder="例如 glm-5.3-flash；留空则不做图像理解",
+                    )
+
+                with gr.Row():
+                    test_btn = gr.Button("测试连接")
+                    apply_btn = gr.Button("保存并启用", variant="primary")
+                    clear_btn = gr.Button("清除配置")
+                model_out = gr.Markdown()
+
+                gr.Markdown("---")
+
+                gr.Markdown("## 回复风格", elem_classes=["page-head"])
+                gr.Markdown(
+                    "风格只影响措辞语气，不会改变 Agent 的工具调用行为和安全策略。"
                 )
+                style_box = gr.Textbox(
+                    label="风格描述",
+                    placeholder="例如：像一位严谨的技术编辑，回答简洁、先给结论",
+                    lines=4,
+                )
+                style_btn = gr.Button("应用风格")
+                style_out = gr.Textbox(label="结果")
 
-            with gr.Row():
-                test_btn = gr.Button("测试连接")
-                apply_btn = gr.Button("保存并启用", variant="primary")
-                clear_btn = gr.Button("清除配置")
+    # ================= 事件绑定 =================
 
-            model_out = gr.Markdown()
+    # ---- 导航：Radio 的选中态天然就是"当前页"，不用自己管高亮 ----
+    nav.input(
+        lambda page: [gr.update(visible=(k == page)) for k in PAGE_KEYS],
+        nav,
+        [page_chat, page_docs, page_kb, page_settings],
+        api_visibility="private",
+    )
 
-            pick.change(
-                pick_model_fn,
-                pick,
-                [prov_dd, model_dd, url_tb, prov_note, vis_tb, pick_note, key_tb],
-                api_visibility="private",
-            )
-            # 用 .input 而不是 .change：程序填值（点卡片）也会触发 .change，
-            # 会把卡片选好的模型重置成该厂商第一个；.input 只在用户手动改时触发
-            prov_dd.input(
-                on_provider_change,
-                prov_dd,
-                [model_dd, url_tb, prov_note, vis_tb, pick, key_tb],
-                api_name="provider_info",
-            )
-            test_btn.click(
-                test_model_fn,
-                [prov_dd, model_dd, key_tb, url_tb, vis_tb],
-                model_out,
-                api_name="test_model",
-            )
-            # 保存成功后刷新顶部状态条与页首的当前模型，属于界面内部动作，不对外暴露
-            apply_btn.click(
-                apply_model_fn,
-                [prov_dd, model_dd, key_tb, url_tb, vis_tb],
-                model_out,
-                api_name="apply_model",
-            ).then(
-                model_status_fn, None, model_now, api_visibility="private"
-            ).then(
-                lambda: _header_md(), None, header_model, api_visibility="private"
-            )
-            clear_btn.click(
-                clear_model_fn, None, model_out, api_name="clear_model"
-            ).then(model_status_fn, None, model_now, api_visibility="private").then(
-                lambda: _header_md(), None, header_model, api_visibility="private"
-            )
+    # ---- 会话 ----
+    new_btn.click(
+        new_conv,
+        None,
+        [chatbot, conv_title_tb, conv_list, conv_state],
+        api_visibility="private",
+    ).then(
+        goto_chat,
+        None,
+        [page_chat, page_docs, page_kb, page_settings, nav],
+        api_visibility="private",
+    )
+    # 用 .input 而不是 .change：chat_fn 每轮都会更新 conv_list 的 choices/value，
+    # 用 .change 会被程序设值触发，把刚聊的内容又按磁盘历史刷回去
+    conv_list.input(
+        switch_conv,
+        conv_list,
+        [chatbot, conv_title_tb],
+        api_visibility="private",
+    )
+    conv_rename_btn.click(
+        rename_conv,
+        [conv_state, conv_title_tb],
+        [mgmt_out, conv_list],
+        api_visibility="private",
+    )
+    conv_reset_btn.click(
+        reset_chat,
+        conv_state,
+        [chatbot, mgmt_out, conv_state],
+        api_visibility="private",
+    )
+    conv_del_btn.click(
+        delete_conv,
+        [conv_state, conv_del_ck],
+        [mgmt_out, conv_list, conv_state, conv_del_ck, chatbot, conv_title_tb],
+        api_visibility="private",
+    )
 
-        with gr.Tab("风格"):
-            gr.Markdown(
-                "设置回复风格。注意：风格只影响措辞语气，"
-                "不会改变 Agent 的工具调用行为和安全策略。"
-            )
-            style_box = gr.Textbox(
-                label="风格描述",
-                placeholder="例如：像一位严谨的技术编辑，回答简洁、先给结论",
-                lines=4,
-            )
-            style_btn = gr.Button("应用风格")
-            style_out = gr.Textbox(label="结果")
-            style_btn.click(save_style, style_box, style_out, api_name="save_style")
+    # ---- 对话 ----
+    # api_name 必须显式写：同名函数绑两次，Gradio 会自动加 chat_fn_1 这种后缀，
+    # API 文档页就变成一堆看不出用途的重复入口。
+    send_btn.click(
+        chat_fn,
+        [msg_box, chatbot, space_dd, conv_state],
+        [msg_box, chatbot, conv_list, conv_state],
+        api_name="chat",
+    )
+    # 回车发送与按钮发送是同一个动作，不单独开一个端点
+    msg_box.submit(
+        chat_fn,
+        [msg_box, chatbot, space_dd, conv_state],
+        [msg_box, chatbot, conv_list, conv_state],
+        api_visibility="private",
+    )
+    space_dd.change(sync_space, space_dd, space_note, api_visibility="private")
 
-    # 入库按钮的绑定：放在 Tabs 之后，因为它要刷新「知识库」页里的
-    # 空间表格和两个管理下拉——那几个组件在「文档入库」tab 的位置还没创建，
-    # 写在那儿会直接 NameError。
+    # ---- 文档 ----
+    an_btn.click(
+        analyze_fn,
+        [an_file, an_ingest, space_dd],
+        an_out,
+        api_name="analyze",
+    )
+    # 入库要顺带刷新「知识库」页的空间表格和两个管理下拉，所以绑在这里：
+    # 那几个组件在上面已经创建好了（以前在 Tabs 里位置更早，会 NameError）
     ingest_btn.click(
         ingest_fn,
         [file_input, space_dd],
@@ -1033,7 +1234,67 @@ with gr.Blocks(title="XY") as demo:
         api_name="ingest",
     )
 
+    # ---- 知识库 ----
+    stats_btn.click(stats_fn, None, stats_out, api_name="stats")
+    rename_btn.click(
+        rename_space_fn,
+        [rename_dd, rename_tb],
+        [mgmt_space_out, kb_table, space_dd, rename_dd, del_dd],
+        api_name="space_rename",
+    )
+    del_btn.click(
+        delete_space_fn,
+        [del_dd, del_ck],
+        [mgmt_space_out, kb_table, space_dd, rename_dd, del_dd],
+        api_name="space_delete",
+    )
+
+    # ---- 设置：模型 ----
+    pick.change(
+        pick_model_fn,
+        pick,
+        [prov_dd, model_dd, url_tb, prov_note, vis_tb, pick_note, key_tb],
+        api_visibility="private",
+    )
+    # 用 .input 而不是 .change：程序填值（点卡片）也会触发 .change，
+    # 会把卡片选好的模型重置成该厂商第一个；.input 只在用户手动改时触发
+    prov_dd.input(
+        on_provider_change,
+        prov_dd,
+        [model_dd, url_tb, prov_note, vis_tb, pick, key_tb],
+        api_name="provider_info",
+    )
+    test_btn.click(
+        test_model_fn,
+        [prov_dd, model_dd, key_tb, url_tb, vis_tb],
+        model_out,
+        api_name="test_model",
+    )
+    # 保存成功后刷新设置页状态和左栏的模型名，属于界面内部动作，不对外暴露
+    apply_btn.click(
+        apply_model_fn,
+        [prov_dd, model_dd, key_tb, url_tb, vis_tb],
+        model_out,
+        api_name="apply_model",
+    ).then(model_status_fn, None, model_now, api_visibility="private").then(
+        lambda: f"模型 · `{LLM.name}`", None, side_model, api_visibility="private"
+    )
+    clear_btn.click(
+        clear_model_fn, None, model_out, api_name="clear_model"
+    ).then(model_status_fn, None, model_now, api_visibility="private").then(
+        lambda: f"模型 · `{LLM.name}`", None, side_model, api_visibility="private"
+    )
+
+    # ---- 设置：风格 ----
+    style_btn.click(save_style, style_box, style_out, api_name="save_style")
+
     # 页面打开时的初始化填充，属于界面内部动作，不对外暴露
+    demo.load(
+        boot_conv,
+        None,
+        [chatbot, conv_list, conv_state, conv_title_tb],
+        api_visibility="private",
+    )
     demo.load(stats_fn, None, stats_out, api_visibility="private")
     demo.load(model_status_fn, None, model_now, api_visibility="private")
 
@@ -1049,6 +1310,16 @@ def extra_app_kwargs() -> dict:
     return {"routes": api_module.all_routes()}
 
 
+def ui_kwargs() -> dict:
+    """界面外观参数。
+
+    Gradio 6 把 theme / css_paths 从 Blocks() 挪到了 launch()，
+    传在构造函数里只会收到一条警告然后被丢掉（页面看起来像没加载样式）。
+    做成函数是为了让网页版和桌面版两条启动路径都用上同一份。
+    """
+    return {"theme": THEME, "css_paths": [CSS_PATH]}
+
+
 if __name__ == "__main__":
     _port = int(os.getenv("WEB_PORT", 7860))
     try:
@@ -1056,8 +1327,9 @@ if __name__ == "__main__":
             server_name=os.getenv("WEB_HOST", "127.0.0.1"),
             server_port=_port,
             inbrowser=True,
-            theme=gr.themes.Soft(),
             show_error=True,
+            # 主题和样式只能在 launch 里传（Gradio 6 起）
+            **ui_kwargs(),
             # 把 /api/v1 挂进 Gradio 内部那个 FastAPI（它就是 fastapi.FastAPI 子类）
             app_kwargs=extra_app_kwargs(),
             # 底部只留 "built with Gradio"，藏掉「Use via API / 设置 / 运行历史」：

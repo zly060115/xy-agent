@@ -1,0 +1,225 @@
+/* XY 界面：左右分离
+ *
+ * 左栏 = 导航 + 历史对话，固定 250px
+ * 右栏 = 当前页面，自适应
+ *
+ * 这里只做"外壳"的样式，不碰 Gradio 组件内部结构。
+ * 唯一的例外是会话列表：它用的是 Radio，需要把圆点选项改造成
+ * 列表行（隐藏 input、整行可点、选中态高亮）。这依赖 Gradio 的
+ * radio 渲染结构 <label><input><span></span></label>，升级 Gradio
+ * 大版本时要回来确认一次。
+ */
+
+/* ---------- 外壳 ---------- */
+
+.gradio-container {
+    max-width: none !important;
+    padding: 0 !important;
+    background: #ffffff;
+}
+
+footer {
+    display: none !important;
+}
+
+#xy-shell {
+    gap: 0 !important;
+    align-items: stretch !important;
+    min-height: 100vh;
+}
+
+#xy-sidebar {
+    background: #f6f4f0;
+    border-right: 1px solid #e7e3dc;
+    padding: 16px 12px 14px;
+    min-width: 252px !important;
+    max-width: 252px !important;
+    height: 100vh;
+    position: sticky;
+    top: 0;
+    gap: 4px;
+}
+
+#xy-main {
+    padding: 20px 28px 14px;
+    min-height: 100vh;
+    background: #ffffff;
+}
+
+/* ---------- 左栏 ---------- */
+
+#xy-logo {
+    margin: 0 0 10px 2px;
+}
+
+#xy-logo h1 {
+    font-size: 17px !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.02em;
+    margin: 0 !important;
+    color: #23211d;
+}
+
+#xy-logo p {
+    font-size: 11px !important;
+    color: #8b857a;
+    margin: 2px 0 0 !important;
+}
+
+#xy-new {
+    margin-bottom: 8px;
+    font-size: 13px;
+}
+
+/* 导航：Gradio 的 Radio 默认 grid 两列，压成竖排的整行按钮 */
+#xy-nav .wrap {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 2px !important;
+}
+
+#xy-nav label {
+    display: flex !important;
+    align-items: center !important;
+    min-height: 34px !important;
+    padding: 0 10px !important;
+    border: none !important;
+    border-radius: 7px !important;
+    background: transparent !important;
+    font-size: 13px !important;
+    font-weight: 400 !important;
+    color: #4a463f !important;
+    cursor: pointer !important;
+}
+
+#xy-nav label input[type="radio"] {
+    display: none !important;
+}
+
+#xy-nav label:hover {
+    background: #ece8e0 !important;
+}
+
+#xy-nav label.selected {
+    background: #ffffff !important;
+    color: #1c1a17 !important;
+    font-weight: 500 !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+}
+
+#xy-side-title {
+    margin: 10px 0 2px 2px;
+}
+
+#xy-side-title p {
+    font-size: 11px !important;
+    color: #9c968b;
+    text-transform: none;
+    letter-spacing: 0.04em;
+    margin: 0 !important;
+}
+
+/* ---------- 会话列表（Radio 改造） ---------- */
+
+#xy-conv-list {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-right: 2px;
+    margin-bottom: 4px;
+}
+
+#xy-conv-list .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+#xy-conv-list label {
+    display: block !important;
+    width: 100%;
+    padding: 7px 9px !important;
+    border: none !important;
+    border-radius: 7px !important;
+    background: transparent !important;
+    font-size: 12.5px !important;
+    color: #55504a !important;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.35;
+}
+
+#xy-conv-list label:hover {
+    background: #ece8e0 !important;
+}
+
+#xy-conv-list label input[type="radio"] {
+    display: none !important;
+}
+
+#xy-conv-list label:has(input:checked) {
+    background: #ffffff !important;
+    color: #1c1a17 !important;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* ---------- 左栏底部 ---------- */
+
+#xy-side-foot {
+    border-top: 1px solid #e7e3dc;
+    padding-top: 10px;
+    margin-top: 4px;
+    gap: 6px;
+}
+
+#xy-side-foot .label-wrap span,
+#xy-side-foot label span {
+    font-size: 11px !important;
+    color: #8b857a !important;
+}
+
+#xy-side-model p {
+    font-size: 11px !important;
+    color: #9c968b;
+    margin: 0 !important;
+    line-height: 1.5;
+}
+
+/* ---------- 主区 ---------- */
+
+#xy-main .prose {
+    font-size: 14px;
+    color: #3a3630;
+}
+
+.page-head h2 {
+    font-size: 16px !important;
+    font-weight: 500 !important;
+    color: #23211d;
+    margin: 0 0 2px !important;
+}
+
+.page-head p {
+    font-size: 12px !important;
+    color: #8b857a;
+    margin: 0 !important;
+}
+
+/* 聊天区：去掉外层粗边框，改成轻描边 */
+#xy-chat {
+    border: 1px solid #eae6df !important;
+    border-radius: 12px !important;
+    background: #fcfbf9 !important;
+}
+
+#xy-input-row {
+    gap: 8px !important;
+    align-items: flex-end !important;
+}
+
+#xy-msg textarea {
+    border-radius: 10px !important;
+    font-size: 14px !important;
+}

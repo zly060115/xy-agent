@@ -252,6 +252,8 @@ def _launch_kwargs() -> dict:
         import web as webui
 
         kw["app_kwargs"] = webui.extra_app_kwargs()
+        # 主题和样式（Gradio 6 起只能走 launch，不能传在 Blocks 里）
+        kw.update(webui.ui_kwargs())
     except Exception as e:
         log(f"附加 API 路由失败（不影响界面）：{e}")
     return kw
