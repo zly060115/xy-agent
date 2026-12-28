@@ -97,55 +97,49 @@ api_module.bind(POOL, RAG)
 
 # ---------- 回调 ----------
 
+# 检索范围下拉的第一项：不套任何空间过滤，就是正常对话
+ALL_CHOICE = "全部空间（不过滤）"
+ALL_SPACE = "all"
+
+
 def space_choices() -> list[str]:
-    """空间下拉的选项：按片段数倒序，附带段落数方便辨认"""
-    out = []
-    for s in RAG.spaces():
-        out.append(f"{s['label']} · {s['chunks']}段")
-    return out
+    """真实空间列表（改名/删除下拉用，不能含「全部空间」）"""
+    return [f"{s['label']} · {s['chunks']}段" for s in RAG.spaces()]
+
+
+def space_filter_choices() -> list[str]:
+    """检索范围下拉：首位是「不过滤」，其余是真实空间"""
+    return [ALL_CHOICE] + space_choices()
 
 
 def _space_from_choice(choice: str) -> str:
-    """把「开题报告 · 12段」还原成「开题报告」"""
+    """把「开题报告 · 12段」还原成「开题报告」；「全部空间」还原成 all"""
     s = (choice or "").strip()
+    if s == ALL_CHOICE or s.startswith("全部空间"):
+        return ALL_SPACE
     if " · " in s:
         s = s.rsplit(" · ", 1)[0].strip()
     return space_mod.normalize(s)
 
 
 def default_space() -> str:
-    """默认当前空间：上次用过的那个；没有就取片段最多的。
+    """默认检索范围：全部空间（不过滤）。
 
-    不默认「全部」是因为那样等于没做隔离；不默认「通用」是因为
-    三篇文档分完空间后通用是空的，用户一进来检索必然空手而归。
-    记住上次的选择，是因为用户连续几天做同一个项目，
-    每次打开都要重选一遍很烦。
+    普通对话不该被某个项目的知识库绑住——问时间、聊文件、跨资料提问
+    都应该正常进行。只有用户在左栏主动选中某个空间时，检索才按它过滤，
+    且这个选择只作用于当前对话，新建对话会回到「全部空间」。
     """
-    spaces = RAG.spaces()
-    if not spaces:
-        return space_mod.normalize("")
-    names = {s["name"] for s in spaces}
-    last = _load_last_space()
-    if last and last in names:
-        return last
-    return spaces[0]["name"]
+    return ALL_SPACE
 
 
-def _load_last_space() -> str:
-    try:
-        data = json.loads(config.space_state_file.read_text(encoding="utf-8")) or {}
-        return data.get("current", "")
-    except Exception:
-        return ""
+def ingest_space(choice: str) -> str:
+    """把检索范围下拉值换成入库目标空间。
 
-
-def _save_last_space(name: str) -> None:
-    try:
-        config.space_state_file.write_text(
-            json.dumps({"current": name}, ensure_ascii=False), encoding="utf-8"
-        )
-    except Exception:
-        pass
+    选「全部空间（不过滤）」时落到「通用」空间——不能把 "all" 当成
+    真实空间名写进 Chroma，否则数据进了名为 all 的空间，正常对话反而搜不到。
+    """
+    raw = _space_from_choice(choice) if choice else ALL_SPACE
+    return space_mod.DEFAULT_SPACE if space_mod.is_all(raw) else raw
 
 
 def space_brief(cur: str | None = None) -> str:
@@ -157,6 +151,9 @@ def space_brief(cur: str | None = None) -> str:
             "填一个空间名（比如项目名），资料就会按空间分开。"
         )
     cur = cur or space_mod.current()
+    if space_mod.is_all(cur):
+        names = "、".join(f"{s['label']}（{s['chunks']}段）" for s in spaces)
+        return f"当前检索范围：**全部空间**（不过滤，正常对话）。已有空间：{names}。"
     others = [f"{s['label']}（{s['chunks']}段）" for s in spaces if s["name"] != cur]
     txt = f"当前检索范围：**{space_mod.label(cur)}**。"
     if others:
@@ -236,8 +233,16 @@ def switch_conv(cid: str):
 
 
 def new_conv():
+    """新建对话：范围一并回到「全部空间」，不继承上一个对话的过滤"""
     cid = STORE.create()
-    return [], "新对话", gr.update(choices=conv_choices(), value=cid), cid
+    return (
+        [],
+        "新对话",
+        gr.update(choices=conv_choices(), value=cid),
+        cid,
+        gr.update(value=ALL_CHOICE),
+        space_brief(ALL_SPACE),
+    )
 
 
 def rename_conv(cid: str, title: str):
@@ -295,9 +300,7 @@ def ingest_fn(file_obj, space_choice: str = ""):
     if not file_obj:
         return _upd("请先选择一个文件")
 
-    sp = space_mod.normalize(
-        space_choice if space_choice else default_space()
-    )
+    sp = ingest_space(space_choice)
 
     src = Path(file_obj if isinstance(file_obj, str) else file_obj.name)
     if not src.exists():
@@ -323,16 +326,15 @@ def ingest_fn(file_obj, space_choice: str = ""):
         space_mod.reset_current(token)
         GATEWAY.mode = old_mode
 
-    opts = space_choices()
-    new_val = next((o for o in opts if _space_from_choice(o) == sp), None)
-    # 刚入库的那个空间就是用户此刻在做的项目，下次打开直接停在这儿
-    _save_last_space(sp)
-
-    manage_upd = gr.update(choices=opts, value=None)
+    filter_opts = space_filter_choices()
+    manage_opts = space_choices()
+    new_val = next((o for o in filter_opts if _space_from_choice(o) == sp), None)
+    # 入库后把左栏范围切到刚存入的空间，方便接着追问；这只影响当前对话
+    manage_upd = gr.update(choices=manage_opts, value=None)
     top_upd = (
-        gr.update(choices=opts, value=new_val)
+        gr.update(choices=filter_opts, value=new_val)
         if new_val
-        else gr.update(choices=opts)
+        else gr.update(choices=filter_opts, value=ALL_CHOICE)
     )
     return result, top_upd, spaces_table(sp), manage_upd, manage_upd
 
@@ -436,7 +438,7 @@ def analyze_fn(file_obj, also_ingest: bool, space_choice: str = ""):
     yield f"正在读取 `{src.name}`（{size_kb} KB）…"
 
     q: queue.Queue = queue.Queue()
-    sp = space_mod.normalize(space_choice) if space_choice else default_space()
+    sp = ingest_space(space_choice)
 
     def work() -> None:
         # 子线程不会自动继承 contextvars，当前空间要在这里重新设一次
@@ -532,20 +534,18 @@ def rename_space_fn(old_choice: str, new_name: str):
     if n == 0:
         msg = f"空间「{space_mod.label(old)}」里没有内容，无需重命名"
         return msg, spaces_table(), gr.update(), gr.update(), gr.update()
-    opts = space_choices()
+    filter_opts = space_filter_choices()
+    manage_opts = space_choices()
     new_norm = space_mod.normalize(new)
-    val = next((o for o in opts if _space_from_choice(o) == new_norm), None)
-    # 上次停在旧名字上的话，跟着改到新名字，否则下次打开会莫名其妙换空间
-    if _load_last_space() == old:
-        _save_last_space(new_norm)
+    val = next((o for o in filter_opts if _space_from_choice(o) == new_norm), ALL_CHOICE)
     tail = "（目标空间已存在，内容合并过去了）" if merged else ""
     return (
         f"✅ 已把「{space_mod.label(old)}」改名为「{space_mod.label(new_norm)}」，"
         f"共 {n} 段{tail}",
         spaces_table(),
-        gr.update(choices=opts, value=val),
-        gr.update(choices=opts, value=None),
-        gr.update(choices=opts, value=None),
+        gr.update(choices=filter_opts, value=val),
+        gr.update(choices=manage_opts, value=None),
+        gr.update(choices=manage_opts, value=None),
     )
 
 
@@ -563,15 +563,14 @@ def delete_space_fn(choice: str, confirm: bool):
             gr.update(),
         )
     n = RAG.delete_space(sp)
-    if _load_last_space() == sp:
-        _save_last_space("")  # 下次由 default_space() 重新挑
-    opts = space_choices()
+    filter_opts = space_filter_choices()
+    manage_opts = space_choices()
     return (
         f"已删除空间「{space_mod.label(sp)}」的 {n} 段内容",
         spaces_table(),
-        gr.update(choices=opts, value=(opts[0] if opts else None)),
-        gr.update(choices=opts, value=None),
-        gr.update(choices=opts, value=None),
+        gr.update(choices=filter_opts, value=ALL_CHOICE),
+        gr.update(choices=manage_opts, value=None),
+        gr.update(choices=manage_opts, value=None),
     )
 
 
@@ -814,16 +813,14 @@ def reset_all_chats() -> str:
 
 
 def sync_space(choice: str):
-    """顶部空间下拉变化时：记住这次选择，并更新下面的说明行
+    """检索范围下拉变化时：更新说明行，不跨对话持久化。
 
-    记住是为了下次打开还能停在上次那个项目；说明行是给用户确认
-    "这一句确实只查这个空间"。
+    范围只是当前对话的一个按需过滤开关，不该变成所有新对话的全局默认。
     """
-    sp = _space_from_choice(choice) or default_space()
-    _save_last_space(sp)
+    sp = _space_from_choice(choice) or ALL_SPACE
     token = space_mod.set_current(sp)
     try:
-        return space_brief()
+        return space_brief(sp)
     finally:
         space_mod.reset_current(token)
 
@@ -835,12 +832,12 @@ def refresh_space_ui():
     留着是因为「手动刷新整个空间 UI」这个动作迟早要用（比如外部 API
     改了空间，界面要跟上），而且它只依赖公共函数，不会被误删。
     """
-    opts = space_choices()
+    opts = space_filter_choices()
     cur = default_space()
-    val = next((o for o in opts if _space_from_choice(o) == cur), None)
+    val = next((o for o in opts if _space_from_choice(o) == cur), ALL_CHOICE)
     token = space_mod.set_current(cur)
     try:
-        brief = space_brief()
+        brief = space_brief(cur)
     finally:
         space_mod.reset_current(token)
     return gr.update(choices=opts, value=val), brief
@@ -876,7 +873,7 @@ THEME = gr.themes.Soft(
     ],
 )
 
-_init_opts = space_choices()
+_init_opts = space_filter_choices()
 _init_cur = default_space()
 
 
@@ -1010,8 +1007,8 @@ with gr.Blocks(title="XY", fill_width=True) as demo:
                 gr.Markdown(
                     "## 文档入库\n"
                     "解析、切片、向量化后存进本地知识库，之后可以反复追问。"
-                    "文档会落到左栏选中的**检索范围**；同一项目的资料放一个空间，"
-                    "不同项目的同名词不会互相干扰。\n\n"
+                    "文档会落到左栏选中的**检索范围**；选「全部空间」时存入「通用」空间。"
+                    "同一项目的资料放一个空间，不同项目的同名词不会互相干扰。\n\n"
                     "只想要一份文档的重点，用上面的「文档分析」；"
                     "想把资料长期沉淀，用这里。",
                     elem_classes=["page-head"],
@@ -1027,8 +1024,8 @@ with gr.Blocks(title="XY", fill_width=True) as demo:
             with gr.Column(visible=False) as page_kb:
                 gr.Markdown(
                     "## 知识库\n"
-                    "按空间（项目）分区。对话时只检索左栏选中的范围，"
-                    "「系统架构」这类每份文档都出现的词，不会被打到另一个项目的段落挤掉。",
+                    "按空间（项目）分区。默认「全部空间」不过滤；只在左栏选中某个空间时，"
+                    "对话检索才限定到它，避免「系统架构」这类同名词被打到另一个项目的段落挤掉。",
                     elem_classes=["page-head"],
                 )
                 kb_table = gr.Markdown(spaces_table())
@@ -1165,7 +1162,7 @@ with gr.Blocks(title="XY", fill_width=True) as demo:
     new_btn.click(
         new_conv,
         None,
-        [chatbot, conv_title_tb, conv_list, conv_state],
+        [chatbot, conv_title_tb, conv_list, conv_state, space_dd, space_note],
         api_visibility="private",
     ).then(
         goto_chat,
