@@ -31,13 +31,13 @@ footer {
 #xy-sidebar {
     background: #f6f4f0;
     border-right: 1px solid #e7e3dc;
-    padding: 16px 12px 14px;
+    padding: 14px 10px 12px;
     min-width: 252px !important;
     max-width: 252px !important;
     height: 100vh;
     position: sticky;
     top: 0;
-    gap: 4px;
+    gap: 2px;
 }
 
 #xy-main {
@@ -71,40 +71,79 @@ footer {
     font-size: 13px;
 }
 
-/* 导航：Gradio 的 Radio 默认 grid 两列，压成竖排的整行按钮 */
-#xy-nav .wrap {
+/* 导航：Gradio 的 Radio 默认 grid 两列，压成竖排的扁平列表行。
+ * 必须同时清掉 Gradio 给每个 label 的 background / box-shadow，
+ * 否则每一项都变成一张带阴影的卡片，一列叠起来显得很乱。 */
+#xy-nav .wrap,
+#xy-conv-list .wrap {
     display: flex !important;
     flex-direction: column !important;
-    gap: 2px !important;
+    gap: 1px !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
 }
 
-#xy-nav label {
+#xy-nav label,
+#xy-conv-list label {
     display: flex !important;
     align-items: center !important;
-    min-height: 34px !important;
+    min-height: 32px !important;
     padding: 0 10px !important;
+    margin: 0 !important;
     border: none !important;
     border-radius: 7px !important;
     background: transparent !important;
+    box-shadow: none !important;
     font-size: 13px !important;
     font-weight: 400 !important;
     color: #4a463f !important;
     cursor: pointer !important;
 }
 
-#xy-nav label input[type="radio"] {
+#xy-nav label input[type="radio"],
+#xy-conv-list label input[type="radio"] {
     display: none !important;
 }
 
-#xy-nav label:hover {
+#xy-nav label:hover,
+#xy-conv-list label:hover {
     background: #ece8e0 !important;
+    box-shadow: none !important;
 }
 
-#xy-nav label.selected {
+#xy-nav label.selected,
+#xy-conv-list label.selected,
+#xy-conv-list label:has(input:checked) {
     background: #ffffff !important;
     color: #1c1a17 !important;
     font-weight: 500 !important;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+    box-shadow: none !important;
+}
+
+/* 左栏折叠面板与下拉：去掉 Gradio 默认白卡片底和阴影，和列表保持同一套平面语言 */
+#xy-sidebar .gr-accordion,
+#xy-sidebar .accordion,
+#xy-sidebar button.label-wrap {
+    background: transparent !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-top: 1px solid #e7e3dc !important;
+    border-radius: 0 !important;
+}
+
+#xy-sidebar button.label-wrap {
+    padding: 9px 2px !important;
+    font-size: 12px !important;
+    color: #6b655b !important;
+}
+
+#xy-side-foot .block.padded,
+#xy-side-foot .wrap {
+    background: transparent !important;
+    box-shadow: none !important;
+    border-color: #e7e3dc !important;
 }
 
 #xy-side-title {
@@ -119,7 +158,7 @@ footer {
     margin: 0 !important;
 }
 
-/* ---------- 会话列表（Radio 改造） ---------- */
+/* ---------- 会话列表容器与长标题截断 ---------- */
 
 #xy-conv-list {
     flex: 1 1 auto;
@@ -129,40 +168,12 @@ footer {
     margin-bottom: 4px;
 }
 
-#xy-conv-list .wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-}
-
-#xy-conv-list label {
-    display: block !important;
-    width: 100%;
-    padding: 7px 9px !important;
-    border: none !important;
-    border-radius: 7px !important;
-    background: transparent !important;
-    font-size: 12.5px !important;
-    color: #55504a !important;
-    cursor: pointer;
+#xy-conv-list label span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     line-height: 1.35;
-}
-
-#xy-conv-list label:hover {
-    background: #ece8e0 !important;
-}
-
-#xy-conv-list label input[type="radio"] {
-    display: none !important;
-}
-
-#xy-conv-list label:has(input:checked) {
-    background: #ffffff !important;
-    color: #1c1a17 !important;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    font-size: 12.5px !important;
 }
 
 /* ---------- 左栏底部 ---------- */
@@ -185,6 +196,14 @@ footer {
     color: #9c968b;
     margin: 0 !important;
     line-height: 1.5;
+}
+
+/* 窄窗口下左栏自动收窄，别把主区挤没了 */
+@media (max-width: 720px) {
+    #xy-sidebar {
+        min-width: 210px !important;
+        max-width: 210px !important;
+    }
 }
 
 /* ---------- 主区 ---------- */
